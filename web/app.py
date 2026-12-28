@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 import os
 import shutil
 import uuid
@@ -5,13 +6,28 @@ import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+from slowapi.util import get_remote_address
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.auth import (
+    bearer_backend,
+    cookie_backend,
+    current_optional_user,
+    fastapi_users,
+)
+from backend.config import CORS_ORIGIN_REGEX, DATABASE_URL, REDIS_URL
+from backend.db import Base, async_session_maker, engine, get_async_session
+from backend.models import User
+from backend.quota import get_usage_summary, list_plans_out, seed_default_plans
+from backend.schemas import PlanOut, UsageOut, UserCreate, UserRead, UserUpdate
 from converters import registry, ConversionResult
 from converters import google_docs as gdoc_converter
 from converters import pdf_splitter
@@ -29,17 +45,80 @@ OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
 
-app = FastAPI(title="File Converter Tool", description="Công cụ chuyển đổi file đa năng cá nhân")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Khởi tạo schema SQLite cho môi trường local/test và seed gói mặc định."""
+    if DATABASE_URL.startswith("sqlite"):
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+    async with async_session_maker() as session:
+        await seed_default_plans(session)
+    yield
+
+
+limiter = Limiter(
+    key_func=get_remote_address,
+    storage_uri=REDIS_URL if REDIS_URL else "memory://",
+    default_limits=[],
+)
+
+app = FastAPI(
+    title="Verta — File Converter Tool",
+    description="Công cụ chuyển đổi file đa năng Hybrid Local-First",
+    lifespan=lifespan,
+)
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origin_regex=CORS_ORIGIN_REGEX,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+# Auth routers (Cookie for Web + Bearer JWT for Desktop)
+app.include_router(
+    fastapi_users.get_auth_router(cookie_backend),
+    prefix="/api/auth/cookie",
+    tags=["auth"],
+)
+app.include_router(
+    fastapi_users.get_auth_router(bearer_backend),
+    prefix="/api/auth/jwt",
+    tags=["auth"],
+)
+app.include_router(
+    fastapi_users.get_register_router(UserRead, UserCreate),
+    prefix="/api/auth",
+    tags=["auth"],
+)
+app.include_router(
+    fastapi_users.get_users_router(UserRead, UserUpdate),
+    prefix="/api/users",
+    tags=["users"],
+)
+
+
+@app.get("/api/plans", response_model=List[PlanOut], tags=["plans"])
+async def list_plans(session: AsyncSession = Depends(get_async_session)):
+    """Lấy danh sách gói dịch vụ (Free đang mở, Pro tạm chưa mở thanh toán)."""
+    return await list_plans_out(session)
+
+
+@app.get("/api/me/usage", response_model=UsageOut, tags=["plans"])
+@limiter.limit("60/minute")
+async def get_my_usage(
+    request: Request,
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Lấy thông tin tài khoản và hạn mức Cloud trong ngày (hỗ trợ cả chế độ Khách)."""
+    return await get_usage_summary(session, user, request)
 
 # Lưu trữ cache các file theo batch_id để hỗ trợ tải ZIP
 batch_store = {}
