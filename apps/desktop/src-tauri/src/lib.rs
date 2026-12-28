@@ -1,5 +1,6 @@
-use std::fs;
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use serde_json::json;
+use std::fs;
 use verta_image_core::{convert_image, ConvertOptions, ImageFormatTarget};
 
 #[tauri::command]
@@ -50,13 +51,53 @@ fn convert_image_native(
     }))
 }
 
+#[tauri::command]
+fn convert_image_bytes_native(
+    input_base64: String,
+    target_format: String,
+    quality: u8,
+    max_width: Option<u32>,
+    max_height: Option<u32>,
+) -> Result<serde_json::Value, String> {
+    let target = ImageFormatTarget::from_str_loose(&target_format)
+        .ok_or_else(|| format!("Unsupported format: {target_format}"))?;
+
+    let input_bytes = BASE64
+        .decode(&input_base64)
+        .map_err(|e| format!("Failed to decode base64 input: {e}"))?;
+
+    let result = convert_image(
+        &input_bytes,
+        &ConvertOptions {
+            target_format: target,
+            quality,
+            max_width,
+            max_height,
+        },
+    )
+    .map_err(|e| e.to_string())?;
+
+    let output_base64 = BASE64.encode(&result.bytes);
+
+    Ok(json!({
+        "bytes_base64": output_base64,
+        "width": result.width,
+        "height": result.height,
+        "original_size": result.original_size,
+        "output_size": result.output_size,
+        "mime_type": result.mime_type,
+        "engine": "rust-native"
+    }))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             ping_local_engine,
-            convert_image_native
+            convert_image_native,
+            convert_image_bytes_native
         ])
         .run(tauri::generate_context!())
         .expect("error while running Verta Desktop");

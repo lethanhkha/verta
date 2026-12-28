@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
 import {
   AlertCircle,
+  Columns2,
+  Cpu,
   Download,
   FileImage,
   Loader2,
@@ -8,6 +10,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+import { BeforeAfterSlider } from './BeforeAfterSlider';
 import { formatBytes } from '../lib/engineClient';
 import {
   downloadBlob,
@@ -16,6 +19,10 @@ import {
   type ImageTargetFormat,
 } from '../lib/imageStudioEngine';
 
+interface ImageStudioPanelProps {
+  isDesktopApp?: boolean;
+}
+
 const FORMAT_OPTIONS: { id: ImageTargetFormat; label: string }[] = [
   { id: 'webp', label: 'WebP' },
   { id: 'png', label: 'PNG' },
@@ -23,8 +30,9 @@ const FORMAT_OPTIONS: { id: ImageTargetFormat; label: string }[] = [
   { id: 'ico', label: 'ICO (≤256)' },
 ];
 
-export function ImageStudioPanel() {
+export function ImageStudioPanel({ isDesktopApp = false }: ImageStudioPanelProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const resultsRef = useRef<ImageStudioResult[]>([]);
   const [targetFormat, setTargetFormat] = useState<ImageTargetFormat>('webp');
   const [quality, setQuality] = useState(85);
   const [maxWidth, setMaxWidth] = useState<string>('');
@@ -32,12 +40,20 @@ export function ImageStudioPanel() {
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [results, setResults] = useState<ImageStudioResult[]>([]);
+  const [compareItem, setCompareItem] = useState<ImageStudioResult | null>(null);
+
+  useEffect(() => {
+    resultsRef.current = results;
+  }, [results]);
 
   useEffect(() => {
     return () => {
-      results.forEach((r) => URL.revokeObjectURL(r.url));
+      resultsRef.current.forEach((r) => {
+        URL.revokeObjectURL(r.url);
+        URL.revokeObjectURL(r.originalUrl);
+      });
     };
-  }, [results]);
+  }, []);
 
   const handleFiles = async (files: FileList | File[]) => {
     const list = Array.from(files).filter((f) => f.type.startsWith('image/'));
@@ -78,7 +94,11 @@ export function ImageStudioPanel() {
   };
 
   const clearAll = () => {
-    results.forEach((r) => URL.revokeObjectURL(r.url));
+    results.forEach((r) => {
+      URL.revokeObjectURL(r.url);
+      URL.revokeObjectURL(r.originalUrl);
+    });
+    setCompareItem(null);
     setResults([]);
   };
 
@@ -94,8 +114,8 @@ export function ImageStudioPanel() {
               Image Studio
             </h1>
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#10B981]/12 text-[#6EE7B7] border border-[#10B981]/25">
-              <ShieldCheck className="h-3 w-3" />
-              <span>100% Local • 0 upload</span>
+              {isDesktopApp ? <Cpu className="h-3 w-3" /> : <ShieldCheck className="h-3 w-3" />}
+              <span>{isDesktopApp ? 'Rust Native • 0 upload' : '100% Local • 0 upload'}</span>
             </span>
           </div>
           <p className="text-sm text-[#94A3B8]">
@@ -248,7 +268,15 @@ export function ImageStudioPanel() {
                     className="h-11 w-11 rounded-lg object-cover border border-white/10 shrink-0 bg-[#0F1219]"
                   />
                   <div className="min-w-0">
-                    <div className="text-sm font-medium text-[#F8FAFC] truncate">{item.filename}</div>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="text-sm font-medium text-[#F8FAFC] truncate">{item.filename}</div>
+                      {item.engine === 'rust-native' && (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-[#8B5CF6]/15 text-[#DDD6FE] border border-[#8B5CF6]/30 shrink-0">
+                          <Cpu className="h-2.5 w-2.5" />
+                          <span>Rust</span>
+                        </span>
+                      )}
+                    </div>
                     <div className="text-xs text-[#94A3B8] tabular-nums mt-0.5 flex flex-wrap items-center gap-2">
                       <span>
                         {item.width}×{item.height}px
@@ -262,19 +290,35 @@ export function ImageStudioPanel() {
                     </div>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => downloadBlob(item.blob, item.filename)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white/[0.04] border border-white/[0.08] text-[#F8FAFC] hover:bg-[#8B5CF6]/20 hover:border-[#8B5CF6]/40 transition-colors shrink-0"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>Tải về</span>
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setCompareItem(item)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white/[0.04] border border-white/[0.08] text-[#CBD5E1] hover:text-[#F8FAFC] hover:bg-white/[0.08] transition-colors"
+                  >
+                    <Columns2 className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">So sánh</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => downloadBlob(item.blob, item.filename)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white/[0.04] border border-white/[0.08] text-[#F8FAFC] hover:bg-[#8B5CF6]/20 hover:border-[#8B5CF6]/40 transition-colors"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Tải về</span>
+                  </button>
+                </div>
               </div>
             ))}
           </div>
         </div>
       )}
+
+      <BeforeAfterSlider
+        item={compareItem}
+        onClose={() => setCompareItem(null)}
+        onDownload={(item) => downloadBlob(item.blob, item.filename)}
+      />
     </div>
   );
 }

@@ -11,6 +11,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { DesktopUpsellBanner, type OversizedFileInfo } from './DesktopUpsellBanner';
 import {
   convertFiles,
   formatBytes,
@@ -22,7 +23,10 @@ import {
 interface SmartConvertPanelProps {
   mode: 'auto' | 'word-png' | 'txt-word';
   isLocal: boolean;
+  isDesktopApp: boolean;
+  maxFileMb: number;
   onJumpToGDoc: (url: string) => void;
+  onOpenImageStudio?: () => void;
   onCloudCompleted: () => void;
   onNotify: (message: string) => void;
 }
@@ -57,7 +61,10 @@ const MODE_COPY = {
 export function SmartConvertPanel({
   mode,
   isLocal,
+  isDesktopApp,
+  maxFileMb,
   onJumpToGDoc,
+  onOpenImageStudio,
   onCloudCompleted,
   onNotify,
 }: SmartConvertPanelProps) {
@@ -68,6 +75,7 @@ export function SmartConvertPanel({
   const [dragging, setDragging] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [oversizedFiles, setOversizedFiles] = useState<OversizedFileInfo[]>([]);
   const [batch, setBatch] = useState<ConvertBatchResponse | null>(null);
   const [quickGdocUrl, setQuickGdocUrl] = useState('');
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -76,10 +84,25 @@ export function SmartConvertPanel({
     const list = Array.from(files);
     if (list.length === 0) return;
 
+    const maxBytes = !isDesktopApp && maxFileMb > 0 ? maxFileMb * 1024 * 1024 : 0;
+    const tooLarge = maxBytes > 0 ? list.filter((f) => f.size > maxBytes) : [];
+    const allowed = maxBytes > 0 ? list.filter((f) => f.size <= maxBytes) : list;
+
+    if (tooLarge.length > 0) {
+      setOversizedFiles(tooLarge.map((f) => ({ name: f.name, size: f.size })));
+    } else {
+      setOversizedFiles([]);
+    }
+
+    if (allowed.length === 0) {
+      setError(null);
+      return;
+    }
+
     setError(null);
     setProcessing(true);
     try {
-      const res = await convertFiles(list, copy.apiMode, dpi);
+      const res = await convertFiles(allowed, copy.apiMode, dpi);
       setBatch(res);
       onCloudCompleted();
       if (res.success_count > 0) {
@@ -219,6 +242,13 @@ export function SmartConvertPanel({
           </form>
         )}
       </div>
+
+      <DesktopUpsellBanner
+        oversizedFiles={oversizedFiles}
+        maxFileMb={maxFileMb}
+        onDismiss={() => setOversizedFiles([])}
+        onOpenImageStudio={onOpenImageStudio}
+      />
 
       {error && (
         <div

@@ -216,7 +216,9 @@ export interface PdfToImagesResponse {
 
 declare global {
   interface Window {
-    __TAURI_INTERNALS__?: unknown;
+    __TAURI_INTERNALS__?: {
+      invoke?: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+    };
   }
 }
 
@@ -226,6 +228,17 @@ let activeApiOrigin = '';
 
 export function isTauriDesktop(): boolean {
   return typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__);
+}
+
+export async function invokeTauri<T>(
+  cmd: string,
+  args?: Record<string, unknown>,
+): Promise<T> {
+  const invoke = window.__TAURI_INTERNALS__?.invoke;
+  if (typeof invoke !== 'function') {
+    throw new Error('Tauri invoke bridge is not available.');
+  }
+  return invoke<T>(cmd, args);
 }
 
 export function getApiBase(): string {

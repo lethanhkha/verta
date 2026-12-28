@@ -154,13 +154,16 @@ export default function App() {
             <SmartConvertPanel
               mode={activeTool}
               isLocal={isLocal}
+              isDesktopApp={isDesktopApp}
+              maxFileMb={usage?.max_file_mb ?? 50}
               onJumpToGDoc={handleJumpToGDoc}
+              onOpenImageStudio={() => setActiveTool('image-studio')}
               onCloudCompleted={() => void refreshUsage()}
               onNotify={showToast}
             />
           )}
 
-          {activeTool === 'image-studio' && <ImageStudioPanel />}
+          {activeTool === 'image-studio' && <ImageStudioPanel isDesktopApp={isDesktopApp} />}
 
           {activeTool === 'gdocs' && (
             <GDocPanel
@@ -179,6 +182,8 @@ export default function App() {
 
           {activeTool === 'pdf-toolkit' && (
             <PdfToolkitPanel
+              isDesktopApp={isDesktopApp}
+              maxFileMb={usage?.max_file_mb ?? 50}
               onCloudCompleted={() => void refreshUsage()}
               onNotify={showToast}
             />

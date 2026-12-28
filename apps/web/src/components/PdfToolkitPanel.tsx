@@ -11,6 +11,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { DesktopUpsellBanner, type OversizedFileInfo } from './DesktopUpsellBanner';
 import {
   compressPdf,
   formatBytes,
@@ -25,6 +26,8 @@ import {
 type ToolkitTab = 'merge' | 'compress' | 'pdf-to-img' | 'img-to-pdf';
 
 interface PdfToolkitPanelProps {
+  isDesktopApp: boolean;
+  maxFileMb: number;
   onCloudCompleted: () => void;
   onNotify: (message: string) => void;
 }
@@ -36,11 +39,17 @@ const TABS: { id: ToolkitTab; label: string }[] = [
   { id: 'img-to-pdf', label: 'Ảnh → PDF' },
 ];
 
-export function PdfToolkitPanel({ onCloudCompleted, onNotify }: PdfToolkitPanelProps) {
+export function PdfToolkitPanel({
+  isDesktopApp,
+  maxFileMb,
+  onCloudCompleted,
+  onNotify,
+}: PdfToolkitPanelProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [tab, setTab] = useState<ToolkitTab>('merge');
   const [files, setFiles] = useState<File[]>([]);
+  const [oversizedFiles, setOversizedFiles] = useState<OversizedFileInfo[]>([]);
   const [outputName, setOutputName] = useState('verta_output.pdf');
   const [compressLevel, setCompressLevel] = useState<'light' | 'balanced' | 'strong'>('balanced');
   const [imageFormat, setImageFormat] = useState<'png' | 'jpeg'>('png');
@@ -61,6 +70,7 @@ export function PdfToolkitPanel({ onCloudCompleted, onNotify }: PdfToolkitPanelP
   const switchTab = (next: ToolkitTab) => {
     setTab(next);
     setFiles([]);
+    setOversizedFiles([]);
     resetResults();
     if (next === 'merge') setOutputName('merged.pdf');
     if (next === 'img-to-pdf') setOutputName('images.pdf');
@@ -82,6 +92,16 @@ export function PdfToolkitPanel({ onCloudCompleted, onNotify }: PdfToolkitPanelP
 
   const handleRun = async () => {
     if (files.length === 0) return;
+
+    const maxBytes = !isDesktopApp && maxFileMb > 0 ? maxFileMb * 1024 * 1024 : 0;
+    const tooLarge = maxBytes > 0 ? files.filter((f) => f.size > maxBytes) : [];
+    if (tooLarge.length > 0) {
+      setOversizedFiles(tooLarge.map((f) => ({ name: f.name, size: f.size })));
+      resetResults();
+      return;
+    }
+
+    setOversizedFiles([]);
     resetResults();
     setProcessing(true);
     try {
@@ -161,7 +181,19 @@ export function PdfToolkitPanel({ onCloudCompleted, onNotify }: PdfToolkitPanelP
           onChange={(e) => {
             const picked = e.target.files ? Array.from(e.target.files) : [];
             if (picked.length > 0) {
-              setFiles((prev) => (multiple ? [...prev, ...picked] : [picked[0]]));
+              const maxBytes = !isDesktopApp && maxFileMb > 0 ? maxFileMb * 1024 * 1024 : 0;
+              const tooLarge = maxBytes > 0 ? picked.filter((f) => f.size > maxBytes) : [];
+              const allowed = maxBytes > 0 ? picked.filter((f) => f.size <= maxBytes) : picked;
+
+              if (tooLarge.length > 0) {
+                setOversizedFiles(tooLarge.map((f) => ({ name: f.name, size: f.size })));
+              } else {
+                setOversizedFiles([]);
+              }
+
+              if (allowed.length > 0) {
+                setFiles((prev) => (multiple ? [...prev, ...allowed] : [allowed[0]]));
+              }
               resetResults();
             }
             e.target.value = '';
@@ -323,6 +355,12 @@ export function PdfToolkitPanel({ onCloudCompleted, onNotify }: PdfToolkitPanelP
           <span>{processing ? 'Đang xử lý…' : 'Thực hiện ngay'}</span>
         </button>
       </div>
+
+      <DesktopUpsellBanner
+        oversizedFiles={oversizedFiles}
+        maxFileMb={maxFileMb}
+        onDismiss={() => setOversizedFiles([])}
+      />
 
       {error && (
         <div

@@ -1,4 +1,7 @@
+import { invokeTauri, isTauriDesktop } from './engineClient';
+
 export type ImageTargetFormat = 'webp' | 'png' | 'jpeg' | 'ico';
+export type ImageProcessingEngine = 'rust-native' | 'browser-canvas';
 
 export interface ImageStudioOptions {
   targetFormat: ImageTargetFormat;
@@ -9,6 +12,7 @@ export interface ImageStudioOptions {
 export interface ImageStudioResult {
   blob: Blob;
   url: string;
+  originalUrl: string;
   filename: string;
   width: number;
   height: number;
@@ -16,6 +20,36 @@ export interface ImageStudioResult {
   outputSize: number;
   savedPercent: number;
   mimeType: string;
+  engine: ImageProcessingEngine;
+}
+
+interface NativeConvertResponse {
+  bytes_base64: string;
+  width: number;
+  height: number;
+  original_size: number;
+  output_size: number;
+  mime_type: string;
+  engine?: string;
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function base64ToBlob(base64: string, mimeType: string): Blob {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mimeType });
 }
 
 function canvasToBlob(canvas: HTMLCanvasElement, mimeType: string, quality?: number): Promise<Blob> {
@@ -61,78 +95,121 @@ export async function processImageLocally(
   file: File,
   options: ImageStudioOptions,
 ): Promise<ImageStudioResult> {
-  const bitmap = await createImageBitmap(file);
+  const originalUrl = URL.createObjectURL(file);
+  const baseName = file.name.replace(/\.[^.]+$/, '') || 'image';
+  const ext = options.targetFormat === 'jpeg' ? 'jpg' : options.targetFormat;
+
   try {
-    let targetW = bitmap.width;
-    let targetH = bitmap.height;
+    if (isTauriDesktop() && file.type !== 'image/gif') {
+      try {
+        const inputBuffer = await file.arrayBuffer();
+        const inputBase64 = arrayBufferToBase64(inputBuffer);
+        const nativeRes = await invokeTauri<NativeConvertResponse>('convert_image_bytes_native', {
+          inputBase64,
+          targetFormat: options.targetFormat,
+          quality: Math.min(100, Math.max(10, Math.round(options.quality))),
+          maxWidth: options.maxWidth && options.maxWidth > 0 ? Math.round(options.maxWidth) : null,
+          maxHeight: null,
+        });
 
-    if (options.maxWidth && options.maxWidth > 0 && targetW > options.maxWidth) {
-      const ratio = options.maxWidth / targetW;
-      targetW = Math.max(1, Math.round(options.maxWidth));
-      targetH = Math.max(1, Math.round(targetH * ratio));
+        const blob = base64ToBlob(nativeRes.bytes_base64, nativeRes.mime_type);
+        const originalSize = nativeRes.original_size || file.size;
+        const outputSize = nativeRes.output_size || blob.size;
+        const savedPercent =
+          originalSize > 0 ? Math.round(((originalSize - outputSize) / originalSize) * 100) : 0;
+
+        return {
+          blob,
+          url: URL.createObjectURL(blob),
+          originalUrl,
+          filename: `${baseName}.${ext}`,
+          width: nativeRes.width,
+          height: nativeRes.height,
+          originalSize,
+          outputSize,
+          savedPercent,
+          mimeType: nativeRes.mime_type,
+          engine: 'rust-native',
+        };
+      } catch (err) {
+        console.warn('Verta Rust native image conversion failed, falling back to Canvas:', err);
+      }
     }
 
-    if (options.targetFormat === 'ico' && (targetW > 256 || targetH > 256)) {
-      const ratio = Math.min(256 / targetW, 256 / targetH);
-      targetW = Math.max(1, Math.round(targetW * ratio));
-      targetH = Math.max(1, Math.round(targetH * ratio));
+    const bitmap = await createImageBitmap(file);
+    try {
+      let targetW = bitmap.width;
+      let targetH = bitmap.height;
+
+      if (options.maxWidth && options.maxWidth > 0 && targetW > options.maxWidth) {
+        const ratio = options.maxWidth / targetW;
+        targetW = Math.max(1, Math.round(options.maxWidth));
+        targetH = Math.max(1, Math.round(targetH * ratio));
+      }
+
+      if (options.targetFormat === 'ico' && (targetW > 256 || targetH > 256)) {
+        const ratio = Math.min(256 / targetW, 256 / targetH);
+        targetW = Math.max(1, Math.round(targetW * ratio));
+        targetH = Math.max(1, Math.round(targetH * ratio));
+      }
+
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        throw new Error('Không khởi tạo được Canvas 2D.');
+      }
+
+      if (options.targetFormat === 'jpeg') {
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, targetW, targetH);
+      }
+      ctx.drawImage(bitmap, 0, 0, targetW, targetH);
+
+      let blob: Blob;
+      let mimeType: string;
+
+      if (options.targetFormat === 'ico') {
+        const pngBlob = await canvasToBlob(canvas, 'image/png');
+        const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
+        blob = buildIcoFromPng(pngBytes, targetW, targetH);
+        mimeType = 'image/x-icon';
+      } else {
+        mimeType =
+          options.targetFormat === 'webp'
+            ? 'image/webp'
+            : options.targetFormat === 'jpeg'
+              ? 'image/jpeg'
+              : 'image/png';
+        const q = options.targetFormat === 'png' ? undefined : Math.min(1, Math.max(0.1, options.quality / 100));
+        blob = await canvasToBlob(canvas, mimeType, q);
+      }
+
+      const originalSize = file.size;
+      const outputSize = blob.size;
+      const savedPercent =
+        originalSize > 0 ? Math.round(((originalSize - outputSize) / originalSize) * 100) : 0;
+
+      return {
+        blob,
+        url: URL.createObjectURL(blob),
+        originalUrl,
+        filename: `${baseName}.${ext}`,
+        width: targetW,
+        height: targetH,
+        originalSize,
+        outputSize,
+        savedPercent,
+        mimeType,
+        engine: 'browser-canvas',
+      };
+    } finally {
+      bitmap.close();
     }
-
-    const canvas = document.createElement('canvas');
-    canvas.width = targetW;
-    canvas.height = targetH;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      throw new Error('Không khởi tạo được Canvas 2D.');
-    }
-
-    if (options.targetFormat === 'jpeg') {
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(0, 0, targetW, targetH);
-    }
-    ctx.drawImage(bitmap, 0, 0, targetW, targetH);
-
-    const baseName = file.name.replace(/\.[^.]+$/, '') || 'image';
-    let blob: Blob;
-    let mimeType: string;
-    let ext: string;
-
-    if (options.targetFormat === 'ico') {
-      const pngBlob = await canvasToBlob(canvas, 'image/png');
-      const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
-      blob = buildIcoFromPng(pngBytes, targetW, targetH);
-      mimeType = 'image/x-icon';
-      ext = 'ico';
-    } else {
-      mimeType =
-        options.targetFormat === 'webp'
-          ? 'image/webp'
-          : options.targetFormat === 'jpeg'
-            ? 'image/jpeg'
-            : 'image/png';
-      ext = options.targetFormat === 'jpeg' ? 'jpg' : options.targetFormat;
-      const q = options.targetFormat === 'png' ? undefined : Math.min(1, Math.max(0.1, options.quality / 100));
-      blob = await canvasToBlob(canvas, mimeType, q);
-    }
-
-    const originalSize = file.size;
-    const outputSize = blob.size;
-    const savedPercent =
-      originalSize > 0 ? Math.round(((originalSize - outputSize) / originalSize) * 100) : 0;
-
-    return {
-      blob,
-      url: URL.createObjectURL(blob),
-      filename: `${baseName}.${ext}`,
-      width: targetW,
-      height: targetH,
-      originalSize,
-      outputSize,
-      savedPercent,
-      mimeType,
-    };
-  } finally {
-    bitmap.close();
+  } catch (err) {
+    URL.revokeObjectURL(originalUrl);
+    throw err;
   }
 }
 
