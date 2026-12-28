@@ -8,7 +8,8 @@ description = "Core multi-format image engine for Verta (Native + WASM)"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "ico", "bmp", "gif"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "ico", "bmp", "gif", "tiff"] }
+resvg = "0.44"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", optional = true }
 thiserror = "2"
