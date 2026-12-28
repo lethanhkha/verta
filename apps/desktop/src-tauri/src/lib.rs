@@ -20,6 +20,9 @@ fn convert_image_native(
     quality: u8,
     max_width: Option<u32>,
     max_height: Option<u32>,
+    rotate_deg: Option<u16>,
+    flip_horizontal: Option<bool>,
+    flip_vertical: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     let target = ImageFormatTarget::from_str_loose(&target_format)
         .ok_or_else(|| format!("Unsupported format: {target_format}"))?;
@@ -34,6 +37,9 @@ fn convert_image_native(
             quality,
             max_width,
             max_height,
+            rotate_deg,
+            flip_horizontal: flip_horizontal.unwrap_or(false),
+            flip_vertical: flip_vertical.unwrap_or(false),
         },
     )
     .map_err(|e| e.to_string())?;
@@ -58,6 +64,9 @@ fn convert_image_bytes_native(
     quality: u8,
     max_width: Option<u32>,
     max_height: Option<u32>,
+    rotate_deg: Option<u16>,
+    flip_horizontal: Option<bool>,
+    flip_vertical: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     let target = ImageFormatTarget::from_str_loose(&target_format)
         .ok_or_else(|| format!("Unsupported format: {target_format}"))?;
@@ -73,6 +82,9 @@ fn convert_image_bytes_native(
             quality,
             max_width,
             max_height,
+            rotate_deg,
+            flip_horizontal: flip_horizontal.unwrap_or(false),
+            flip_vertical: flip_vertical.unwrap_or(false),
         },
     )
     .map_err(|e| e.to_string())?;
