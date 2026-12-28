@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { UsageInfo } from '../lib/engineClient';
+import { VertaLogo } from './VertaLogo';
 
 export type WorkspaceToolId =
   | 'auto'
@@ -75,8 +76,8 @@ export function SidebarRail({
       <div className="space-y-6">
         <div className="flex items-center justify-between px-1.5">
           <div className="flex items-center gap-2.5">
-            <div className="h-8 w-8 rounded-lg bg-[#8B5CF6] flex items-center justify-center text-white font-semibold tracking-tight select-none">
-              V
+            <div className="h-8 w-8 rounded-lg bg-[#0B0D12] border border-white/[0.10] flex items-center justify-center shrink-0">
+              <VertaLogo className="h-6 w-6" />
             </div>
             <div>
               <div

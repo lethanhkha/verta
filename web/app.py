@@ -159,6 +159,15 @@ async def get_v2_index():
     return FileResponse(str(new_index))
 
 
+@app.get("/favicon.svg")
+async def get_favicon():
+    """Trả về favicon SVG Minimal Fold (1A) cho Verta."""
+    fav_path = WEB_DIST_DIR / "favicon.svg"
+    if not fav_path.exists():
+        raise HTTPException(status_code=404, detail="Chưa có favicon.svg")
+    return FileResponse(str(fav_path), media_type="image/svg+xml")
+
+
 @app.get("/api/health")
 async def health_check():
     """Endpoint kiểm tra sức khỏe cho Docker healthcheck & CI/CD."""
