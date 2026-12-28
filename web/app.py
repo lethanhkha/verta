@@ -38,6 +38,7 @@ UPLOADS_DIR = BASE_DIR / "uploads"
 OUTPUT_DIR = BASE_DIR / "output"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
+WEB_DIST_DIR = BASE_DIR / "apps" / "web" / "dist"
 
 # Đảm bảo các thư mục cần thiết tồn tại
 UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
@@ -80,6 +81,8 @@ app.add_middleware(
 )
 
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+if (WEB_DIST_DIR / "assets").exists():
+    app.mount("/assets", StaticFiles(directory=str(WEB_DIST_DIR / "assets")), name="assets")
 
 # Auth routers (Cookie for Web + Bearer JWT for Desktop)
 app.include_router(
@@ -127,10 +130,23 @@ batch_store = {}
 @app.get("/")
 async def get_index():
     """Trả về giao diện trang chủ."""
+    if os.getenv("VERTA_NEW_UI", "0") == "1":
+        new_index = WEB_DIST_DIR / "index.html"
+        if new_index.exists():
+            return FileResponse(str(new_index))
     index_path = TEMPLATES_DIR / "index.html"
     if not index_path.exists():
         raise HTTPException(status_code=404, detail="Không tìm thấy index.html")
     return FileResponse(str(index_path))
+
+
+@app.get("/v2")
+async def get_v2_index():
+    """Trả về giao diện React Obsidian Studio v2 (nếu đã build)."""
+    new_index = WEB_DIST_DIR / "index.html"
+    if not new_index.exists():
+        raise HTTPException(status_code=404, detail="Chưa build frontend apps/web/dist")
+    return FileResponse(str(new_index))
 
 
 @app.get("/api/health")

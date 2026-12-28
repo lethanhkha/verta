@@ -13,6 +13,8 @@ temp_outputs/
 node_modules/
 dist/
 target/
+apps/desktop/src-tauri/gen/
+*.tsbuildinfo
 .DS_Store
 Thumbs.db
 *.db

@@ -1,0 +1,40 @@
+@import "tailwindcss";
+
+@theme {
+  --color-obsidian: #0B0D12;
+  --color-glass: #141821;
+  --color-popover: #1A1F2B;
+  --color-violet-accent: #8B5CF6;
+  --color-indigo-accent: #6366F1;
+  --color-emerald-pulse: #10B981;
+  --color-amber-highlight: #F59E0B;
+  --color-coral-error: #EF4444;
+  --color-snow: #F8FAFC;
+  --color-slate-meta: #94A3B8;
+  --color-graphite: #475569;
+  --font-display: "Geist", "Inter", system-ui, sans-serif;
+  --font-sans: "Inter", system-ui, sans-serif;
+}
+
+:root {
+  color-scheme: dark;
+  --border-hairline: rgba(255, 255, 255, 0.08);
+  --surface-glass: rgba(20, 24, 33, 0.8);
+}
+
+body {
+  background-color: #0B0D12;
+  color: #F8FAFC;
+  font-family: var(--font-sans);
+  min-height: 100vh;
+}
+
+.studio-glass {
+  background-color: var(--surface-glass);
+  backdrop-filter: blur(16px);
+  border: 1px solid var(--border-hairline);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}

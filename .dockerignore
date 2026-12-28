@@ -10,3 +10,6 @@ temp_outputs
 uploads
 output
 tests
+target
+apps/desktop/src-tauri/target
+apps/web/node_modules
