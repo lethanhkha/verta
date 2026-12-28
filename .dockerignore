@@ -1,0 +1,12 @@
+__pycache__
+*.pyc
+.pytest_cache
+.venv
+venv
+*.log
+.git
+temp_uploads
+temp_outputs
+uploads
+output
+tests

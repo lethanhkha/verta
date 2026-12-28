@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Multi-File Converter | Công cụ chuyển đổi file cá nhân</title>
+  <link rel="icon" href="/static/icons/favicon.ico" sizes="16x16 24x24 32x32 48x48 64x64 128x128 256x256">
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/icons/favicon-32.png">
+  <link rel="icon" type="image/svg+xml" href="/static/icons/file-converter.svg">
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div class="app-container">
+    <!-- Header -->
+    <header class="app-header">
+      <div class="header-content">
+        <div class="logo-area">
+          <img class="logo-icon" src="/static/icons/file-converter.svg" width="48" height="48" alt="" aria-hidden="true">
+          <div>
+            <h1>Multi-File Converter</h1>
+            <p class="subtitle">Chuyển đổi Word & Google Docs sang PNG • WebP sang PNG • TXT sang Word • Tách file PDF (lên tới 1GB) • Gỡ mật khẩu PDF</p>
+          </div>
+        </div>
+        <div class="header-actions">
+          <button id="btn-open-folder" class="btn btn-secondary" title="Mở thư mục output trên máy tính">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+            Mở thư mục lưu file
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="main-content">
+      <!-- Options Bar -->
+      <section class="card options-card">
+        <div class="options-grid">
+          <div class="option-item">
+            <label for="mode-select" class="form-label">Chế độ chuyển đổi:</label>
+            <select id="mode-select" class="form-select">
+              <option value="auto">✨ Tự động nhận diện (Dựa theo đuôi file upload)</option>
+            </select>
+          </div>
+
+          <div class="option-item" id="dpi-option-wrapper">
+            <label for="dpi-select" class="form-label">Độ phân giải ảnh Word sang PNG:</label>
+            <select id="dpi-select" class="form-select">
+              <option value="150" selected>150 DPI (Sắc nét, xử lý nhanh - Khuyên dùng)</option>
+              <option value="200">200 DPI (Rất nét, chi tiết cao)</option>
+              <option value="300">300 DPI (Siêu nét, chất lượng in ấn)</option>
+            </select>
+          </div>
+        </div>
+      </section>
+
+      <!-- Input Source Switcher -->
+      <div class="source-nav">
+        <button id="tab-btn-file" class="source-tab active" data-source="file">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+          Tải file từ máy tính (.docx, .doc, .txt, .pdf, .webp)
+        </button>
+        <button id="tab-btn-gdoc" class="source-tab" data-source="gdoc">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+          Google Docs Link (1 Tab hoặc Toàn bộ Tab)
+        </button>
+        <button id="tab-btn-pdf" class="source-tab" data-source="pdf">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>
+          ✂️ Tách file PDF (Hỗ trợ tới 1GB)
+        </button>
+        <button id="tab-btn-pdf-unlock" class="source-tab" data-source="pdf-unlock">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>
+          🔓 Gỡ mật khẩu PDF
+        </button>
+      </div>
+
+      <!-- Local File Section -->
+      <div id="section-local-file" class="source-content">
+        <!-- Drag & Drop Upload Zone -->
+        <section class="card upload-card">
+          <div id="dropzone" class="dropzone">
+            <input type="file" id="file-input" multiple accept=".docx,.doc,.txt,.pdf,.webp" class="hidden-input">
+            <div class="dropzone-content">
+              <div class="upload-icon">
+                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                  <polyline points="17 8 12 3 7 8"/>
+                  <line x1="12" y1="3" x2="12" y2="15"/>
+                </svg>
+              </div>
+              <h3>Kéo thả nhiều file vào đây, hoặc <span class="highlight">Duyệt file</span></h3>
+              <p class="dropzone-hint">Hỗ trợ chọn cùng lúc nhiều file Word (.docx, .doc), Text (.txt), PDF (.pdf) và ảnh WebP (.webp). WebP động sẽ lấy khung hình đầu tiên.</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- Selected Files Queue -->
+        <section id="queue-section" class="card queue-card" style="display: none;">
+          <div class="card-header">
+            <div class="card-title">
+              <h3>Danh sách file chờ xử lý (<span id="queue-count">0</span>)</h3>
+            </div>
+            <div class="queue-actions">
+              <button id="btn-clear-queue" class="btn btn-outline-danger">Xóa danh sách</button>
+              <button id="btn-start-convert" class="btn btn-primary">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                Bắt đầu chuyển đổi
+              </button>
+            </div>
+          </div>
+          <div id="file-queue-list" class="file-queue-list"></div>
+        </section>
+      </div>
+
+      <!-- Google Docs Section -->
+      <div id="section-gdoc" class="source-content" style="display: none;">
+        <section class="card gdoc-card">
+          <div class="gdoc-header">
+            <div class="gdoc-badge">🌐 Google Docs Importer</div>
+            <h3>Nhập liên kết Google Docs cần chuyển đổi</h3>
+            <p class="gdoc-hint">
+              Hỗ trợ cả link 1 tab cụ thể (có <code>tab=t.xxx</code>) hoặc link tổng (chuyển toàn bộ các tab thành từng thư mục ảnh riêng biệt).
+            </p>
+          </div>
+
+          <div class="gdoc-input-group">
+            <div class="input-icon-wrapper">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+              <input type="text" id="gdoc-url-input" class="gdoc-input" placeholder="https://docs.google.com/document/d/.../edit?tab=t.xxx">
+            </div>
+            <button id="btn-inspect-gdoc" class="btn btn-secondary">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              Kiểm tra link
+            </button>
+          </div>
+
+          <div id="gdoc-loading-indicator" class="gdoc-loading" style="display: none;">
+            <div class="spinner"></div>
+            <span>Đang kết nối và phân tích tài liệu Google Docs...</span>
+          </div>
+
+          <!-- Document Info Preview Box -->
+          <div id="gdoc-preview-box" class="gdoc-preview-box" style="display: none;">
+            <div class="preview-header">
+              <div class="doc-icon">📄</div>
+              <div class="doc-meta-info">
+                <h4 id="gdoc-preview-title" class="doc-name">Tiêu đề tài liệu</h4>
+                <div class="doc-stats">
+                  <span id="gdoc-tabs-badge" class="badge-tag">23 tabs</span>
+                  <span id="gdoc-detected-badge" class="badge-tag badge-info">Phát hiện tab: ...</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="gdoc-convert-options">
+              <label class="form-label">Chế độ chuyển đổi:</label>
+              <div class="radio-options">
+                <label class="radio-item">
+                  <input type="radio" name="gdoc-mode" value="auto" checked>
+                  <span class="radio-label">
+                    <strong>✨ Tự động theo link (Khuyên dùng)</strong>
+                    <small id="gdoc-auto-hint">Link 1 tab -> Chuyển 1 tab; Link tổng -> Chuyển toàn bộ các tab vào từng thư mục riêng</small>
+                  </span>
+                </label>
+                <label class="radio-item">
+                  <input type="radio" name="gdoc-mode" value="all">
+                  <span class="radio-label">
+                    <strong>📚 Chuyển toàn bộ các tab</strong>
+                    <small>Tách mỗi tab thành 1 thư mục riêng biệt chứa các trang ảnh</small>
+                  </span>
+                </label>
+                <label class="radio-item">
+                  <input type="radio" name="gdoc-mode" value="single">
+                  <span class="radio-label">
+                    <strong>🎯 Chỉ chuyển 1 tab chỉ định</strong>
+                    <small>Chọn tab cụ thể bên dưới để chuyển đổi</small>
+                  </span>
+                </label>
+              </div>
+
+              <div id="gdoc-single-tab-selector" class="single-tab-selector" style="display: none;">
+                <label for="gdoc-tab-select" class="form-label">Chọn tab cần chuyển:</label>
+                <select id="gdoc-tab-select" class="form-select"></select>
+              </div>
+            </div>
+
+            <div class="gdoc-action-bar">
+              <button id="btn-start-gdoc-convert" class="btn btn-primary btn-lg">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                Bắt đầu chuyển đổi Google Docs
+              </button>
+            </div>
+          </div>
+
+          <div class="gdoc-access-note">
+            💡 <strong>Lưu ý:</strong> Tài liệu Google Docs cần được chia sẻ ở chế độ <em>"Bất kỳ ai có đường liên kết đều có thể xem"</em>.
+          </div>
+        </section>
+      </div>
+
+      <!-- PDF Split Section -->
+      <div id="section-pdf-split" class="source-content" style="display: none;">
+        <section class="card pdf-card">
+          <div class="pdf-header">
+            <div class="pdf-badge">⚡ Split PDF Ultra Fast</div>
+            <h3>Cắt / Tách file PDF theo khoảng trang</h3>
+            <p class="pdf-hint">
+              Hỗ trợ cắt nhiều khoảng cùng lúc (ví dụ: <code>3-15</code>, <code>16-29</code>, <code>30-43</code>). Tối ưu hóa xử lý mượt mà cho file PDF dung lượng lớn lên tới <strong>1GB</strong>.
+            </p>
+          </div>
+
+          <!-- PDF Dropzone -->
+          <div id="pdf-dropzone" class="dropzone pdf-dropzone">
+            <input type="file" id="pdf-file-input" accept=".pdf" class="hidden-input">
+            <div class="dropzone-content">
+              <div class="upload-icon pdf-icon-glow">
+                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                  <polyline points="14 2 14 8 20 8"/>
+                  <line x1="9" y1="13" x2="15" y2="13"/>
+                  <line x1="9" y1="17" x2="13" y2="17"/>
+                </svg>
+              </div>
+              <h3>Kéo thả file PDF vào đây, hoặc <span class="highlight">Chọn file PDF</span></h3>
+              <p class="dropzone-hint">Hỗ trợ file PDF lên tới 1GB &bull; Tách trang siêu tốc không làm suy giảm chất lượng</p>
+            </div>
+          </div>
+
+          <!-- PDF File Selected Info Box -->
+          <div id="pdf-file-box" class="pdf-file-box" style="display: none;">
+            <div class="pdf-file-summary">
+              <div class="pdf-file-icon">📄</div>
+              <div class="pdf-file-meta">
+                <div class="pdf-file-name" id="pdf-selected-name">tai_lieu.pdf</div>
+                <div class="pdf-file-tags">
+                  <span class="badge-tag" id="pdf-selected-size">0 MB</span>
+                  <span class="badge-tag badge-info" id="pdf-selected-pages" style="display: none;">Đang đọc số trang...</span>
+                </div>
+              </div>
+              <button type="button" id="btn-pdf-remove-file" class="btn btn-outline-danger btn-sm" title="Chọn file PDF khác">
+                Đổi file khác
+              </button>
+            </div>
+
+            <!-- Split Options -->
+            <div class="pdf-options-block">
+              <label class="form-label">Chọn chế độ cắt PDF:</label>
+              <div class="radio-options">
+                <label class="radio-item">
+                  <input type="radio" name="pdf-split-mode" value="ranges" checked>
+                  <span class="radio-label">
+                    <strong>✂️ Cắt theo nhiều khoảng trang (Khuyên dùng)</strong>
+                    <small>Cắt thành nhiều file PDF con theo các khoảng tùy chọn (Ví dụ: 3-15, 16-29, 30-43)</small>
+                  </span>
+                </label>
+
+                <label class="radio-item">
+                  <input type="radio" name="pdf-split-mode" value="all">
+                  <span class="radio-label">
+                    <strong>📑 Tách tất cả từng trang đơn</strong>
+                    <small>Mỗi trang của tài liệu sẽ được lưu thành 1 file PDF riêng biệt</small>
+                  </span>
+                </label>
+
+                <label class="radio-item">
+                  <input type="radio" name="pdf-split-mode" value="fixed">
+                  <span class="radio-label">
+                    <strong>📏 Cắt cố định theo số trang</strong>
+                    <small>Chia đều tài liệu, cứ mỗi N trang thành 1 file PDF (Ví dụ: mỗi 10 trang)</small>
+                  </span>
+                </label>
+              </div>
+
+              <!-- Range Inputs Container -->
+              <div id="pdf-ranges-container" class="pdf-ranges-container">
+                <div class="range-header-bar">
+                  <label for="pdf-range-input" class="form-label" style="margin-bottom: 0;">
+                    Nhập các khoảng trang (mỗi khoảng trên 1 dòng hoặc cách nhau bởi dấu phẩy):
+                  </label>
+                  <div class="range-presets">
+                    <button type="button" id="btn-preset-ranges" class="btn-chip" title="Điền mẫu ví dụ 3-15, 16-29, 30-43">
+                      + Mẫu: 3-15, 16-29, 30-43
+                    </button>
+                    <button type="button" id="btn-clear-ranges" class="btn-chip btn-chip-secondary" title="Xóa nội dung nhập">
+                      Xóa
+                    </button>
+                  </div>
+                </div>
+
+                <textarea id="pdf-range-input" class="pdf-textarea" rows="4" placeholder="3-15&#10;16-29&#10;30-43">3-15
+16-29
+30-43</textarea>
+
+                <!-- Real-time Parsed Preview Badges -->
+                <div class="range-preview-wrapper">
+                  <div class="range-preview-label">Xem trước các khoảng sẽ cắt:</div>
+                  <div id="range-preview-list" class="range-preview-list"></div>
+                  <div id="range-preview-error" class="range-preview-error" style="display: none;"></div>
+                </div>
+              </div>
+
+              <!-- Fixed Page Count Container -->
+              <div id="pdf-fixed-container" class="pdf-fixed-container" style="display: none;">
+                <label for="pdf-fixed-count" class="form-label">Số trang cho mỗi file PDF:</label>
+                <div class="fixed-count-input-group">
+                  <input type="number" id="pdf-fixed-count" class="form-select" min="1" max="1000" value="10" style="max-width: 140px;">
+                  <span class="input-unit">trang / file</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Action Bar -->
+            <div class="pdf-action-bar">
+              <button id="btn-start-pdf-split" class="btn btn-primary btn-lg">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="6" cy="6" r="3"/>
+                  <circle cx="6" cy="18" r="3"/>
+                  <line x1="20" y1="4" x2="8.12" y2="15.88"/>
+                  <line x1="14.47" y1="14.48" x2="20" y2="20"/>
+                  <line x1="8.12" y1="8.12" x2="12" y2="12"/>
+                </svg>
+                Bắt đầu cắt PDF
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- PDF Unlock Section -->
+      <div id="section-pdf-unlock" class="source-content" style="display: none;">
+        <section class="card pdf-unlock-card">
+          <div class="pdf-header">
+            <div class="pdf-unlock-badge">🔓 PDF Password Remover</div>
+            <h3>Gỡ bỏ mật khẩu bảo vệ file PDF</h3>
+            <p class="pdf-hint">
+              Loại bỏ mật khẩu mở file hoặc mật khẩu hạn chế chỉnh sửa/in ấn khi bạn đã biết mật khẩu. Hỗ trợ xử lý nhiều file PDF cùng lúc.
+            </p>
+          </div>
+
+          <!-- PDF Unlock Dropzone -->
+          <div id="pdf-unlock-dropzone" class="dropzone pdf-unlock-dropzone">
+            <input type="file" id="pdf-unlock-file-input" multiple accept=".pdf" class="hidden-input">
+            <div class="dropzone-content">
+              <div class="upload-icon pdf-unlock-icon-glow">
+                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                  <path d="M7 11V7a5 5 0 0 1 9.9-1"/>
+                </svg>
+              </div>
+              <h3>Kéo thả các file PDF cần gỡ mật khẩu vào đây, hoặc <span class="highlight">Chọn file PDF</span></h3>
+              <p class="dropzone-hint">Hỗ trợ chọn nhiều file .pdf cùng lúc &bull; Giải mã hoàn toàn cục bộ trên máy tính</p>
+            </div>
+          </div>
+
+          <!-- PDF Unlock Queue & Password Box -->
+          <div id="pdf-unlock-box" class="pdf-file-box" style="display: none;">
+            <div class="card-header" style="margin-bottom: 12px;">
+              <div class="card-title">
+                <h4>Danh sách file PDF (<span id="pdf-unlock-count">0</span>)</h4>
+              </div>
+              <div class="queue-actions">
+                <button type="button" id="btn-pdf-unlock-add-more" class="btn btn-secondary btn-sm">+ Thêm file PDF</button>
+                <button type="button" id="btn-pdf-unlock-clear" class="btn btn-outline-danger btn-sm">Xóa danh sách</button>
+              </div>
+            </div>
+
+            <div id="pdf-unlock-file-list" class="file-queue-list" style="margin-bottom: 18px;"></div>
+
+            <div class="pdf-password-group">
+              <label for="pdf-unlock-password" class="form-label">Mật khẩu PDF:</label>
+              <div class="password-input-wrapper">
+                <input
+                  type="password"
+                  id="pdf-unlock-password"
+                  class="form-select"
+                  placeholder="Nhập mật khẩu mở file PDF..."
+                  autocomplete="off"
+                >
+                <button type="button" id="btn-toggle-pdf-password" class="btn btn-secondary btn-toggle-password" title="Hiện / Ẩn mật khẩu">
+                  Hiện
+                </button>
+              </div>
+              <p class="pdf-unlock-note">
+                💡 Nếu file PDF chỉ bị khóa quyền chỉnh sửa/in ấn (mở xem bình thường), bạn có thể để trống ô mật khẩu. Mật khẩu chỉ dùng cục bộ trên máy và không được lưu lại.
+              </p>
+            </div>
+
+            <div class="pdf-action-bar">
+              <button type="button" id="btn-start-pdf-unlock" class="btn btn-success btn-lg">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                  <path d="M7 11V7a5 5 0 0 1 9.9-1"/>
+                </svg>
+                🔓 Gỡ mật khẩu PDF
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Progress Section -->
+      <section id="progress-section" class="card progress-card" style="display: none;">
+        <div class="progress-header">
+          <span id="progress-text" class="progress-title">Đang xử lý chuyển đổi các file...</span>
+          <span id="progress-percent" class="progress-percent">0%</span>
+        </div>
+        <div class="progress-bar-container">
+          <div id="progress-bar-fill" class="progress-bar-fill" style="width: 0%;"></div>
+        </div>
+      </section>
+
+      <!-- Results Section -->
+      <section id="results-section" class="card results-card" style="display: none;">
+        <div class="card-header">
+          <div>
+            <h3>Kết quả chuyển đổi</h3>
+            <p id="results-summary" class="results-summary"></p>
+          </div>
+          <div class="results-actions">
+            <button id="btn-download-all-zip" class="btn btn-success" style="display: none;">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="7 10 12 15 17 10"/>
+                <line x1="12" y1="15" x2="12" y2="3"/>
+              </svg>
+              Tải tất cả kết quả (.ZIP)
+            </button>
+          </div>
+        </div>
+        <div id="results-list" class="results-list"></div>
+      </section>
+    </main>
+
+    <!-- Image Preview Modal -->
+    <div id="preview-modal" class="modal" style="display: none;">
+      <div class="modal-backdrop"></div>
+      <div class="modal-container">
+        <div class="modal-header">
+          <h4 id="modal-title">Xem trước trang ảnh</h4>
+          <button id="modal-close" class="modal-close-btn">&times;</button>
+        </div>
+        <div class="modal-body">
+          <img id="modal-img" src="" alt="Xem trước">
+        </div>
+      </div>
+    </div>
+
+    <!-- Footer -->
+    <footer class="app-footer">
+      <p>File Converter Tool &bull; Xử lý hoàn toàn cục bộ trên máy tính (Local) &bull; Bảo mật dữ liệu tuyệt đối</p>
+    </footer>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

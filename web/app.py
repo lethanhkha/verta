@@ -1,0 +1,612 @@
+import os
+import shutil
+import uuid
+import zipfile
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple, Union
+
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from converters import registry, ConversionResult
+from converters import google_docs as gdoc_converter
+from converters import pdf_splitter
+from converters import pdf_unlocker
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+UPLOADS_DIR = BASE_DIR / "uploads"
+OUTPUT_DIR = BASE_DIR / "output"
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
+
+# Đảm bảo các thư mục cần thiết tồn tại
+UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+STATIC_DIR.mkdir(parents=True, exist_ok=True)
+TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
+
+app = FastAPI(title="File Converter Tool", description="Công cụ chuyển đổi file đa năng cá nhân")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+# Lưu trữ cache các file theo batch_id để hỗ trợ tải ZIP
+batch_store = {}
+
+
+@app.get("/")
+async def get_index():
+    """Trả về giao diện trang chủ."""
+    index_path = TEMPLATES_DIR / "index.html"
+    if not index_path.exists():
+        raise HTTPException(status_code=404, detail="Không tìm thấy index.html")
+    return FileResponse(str(index_path))
+
+
+@app.get("/api/health")
+async def health_check():
+    """Endpoint kiểm tra sức khỏe cho Docker healthcheck & CI/CD."""
+    return {"status": "ok", "service": "verta"}
+
+
+@app.get("/api/converters")
+async def list_converters():
+    """Lấy danh sách các bộ chuyển đổi khả dụng."""
+    return {"converters": registry.list_converters()}
+
+
+def _process_single_file(
+    temp_file_path: Path, mode: str, dpi: int, password: str = ""
+) -> ConversionResult:
+    """Xử lý đồng bộ 1 file (chạy trong worker thread pool)."""
+    file_ext = temp_file_path.suffix.lower()
+
+    if mode == "auto":
+        converter = registry.find_by_extension(file_ext)
+        if not converter:
+            return ConversionResult(
+                success=False,
+                input_file=temp_file_path.name,
+                error=f"Chưa hỗ trợ định dạng '{file_ext}'. Vui lòng kiểm tra lại!"
+            )
+    else:
+        converter = registry.get_converter(mode)
+        if not converter:
+            return ConversionResult(
+                success=False,
+                input_file=temp_file_path.name,
+                error=f"Không tìm thấy bộ chuyển đổi '{mode}'."
+            )
+
+    if converter.converter_id == "pdf_split":
+        return converter.convert(temp_file_path, OUTPUT_DIR, split_mode="all")
+
+    if converter.converter_id == "pdf_unlock":
+        return converter.convert(temp_file_path, OUTPUT_DIR, password=password)
+
+    return converter.convert(temp_file_path, OUTPUT_DIR, dpi=dpi)
+
+
+@app.post("/api/convert")
+async def convert_files(
+    files: List[UploadFile] = File(...),
+    mode: str = Form("auto"),
+    dpi: int = Form(150),
+):
+    """
+    Xử lý chuyển đổi hàng loạt file được upload lên.
+    Hỗ trợ auto-detect hoặc chỉ định mode cụ thể.
+    """
+    if not files:
+        raise HTTPException(status_code=400, detail="Không có file nào được tải lên.")
+
+    batch_id = uuid.uuid4().hex[:10]
+    results = []
+    batch_all_output_files = []
+
+    for upload_file in files:
+        original_name = upload_file.filename
+        safe_suffix = Path(original_name).suffix
+        unique_input_name = f"{Path(original_name).stem}_{uuid.uuid4().hex[:6]}{safe_suffix}"
+        temp_input_path = UPLOADS_DIR / unique_input_name
+
+        try:
+            # Lưu file upload vào thư mục tạm
+            with open(temp_input_path, "wb") as buffer:
+                shutil.copyfileobj(upload_file.file, buffer)
+
+            # Chạy converter trong thread pool để tránh block event loop
+            conv_result: ConversionResult = await run_in_threadpool(
+                _process_single_file, temp_input_path, mode, dpi
+            )
+
+            # Thu thập thông tin file kết quả
+            output_items = []
+            if conv_result.success:
+                for out_file_str in conv_result.output_files:
+                    out_path = Path(out_file_str)
+                    batch_all_output_files.append(out_path)
+                    is_img = out_path.suffix.lower() in [".png", ".jpg", ".jpeg", ".webp"]
+                    file_size = out_path.stat().st_size if out_path.exists() else 0
+
+                    output_items.append({
+                        "filename": out_path.name,
+                        "size_bytes": file_size,
+                        "is_image": is_img,
+                        "download_url": f"/api/download/{out_path.name}",
+                        "preview_url": f"/api/preview/{out_path.name}" if is_img else None,
+                    })
+
+            results.append({
+                "original_name": original_name,
+                "success": conv_result.success,
+                "message": conv_result.message,
+                "error": conv_result.error,
+                "output_files": output_items,
+            })
+
+        except Exception as e:
+            results.append({
+                "original_name": original_name,
+                "success": False,
+                "message": "",
+                "error": f"Lỗi hệ thống: {str(e)}",
+                "output_files": [],
+            })
+        finally:
+            # Dọn dẹp file upload tạm thời
+            if temp_input_path.exists():
+                try:
+                    temp_input_path.unlink()
+                except Exception:
+                    pass
+
+    # Lưu lại danh sách output files vào batch cache
+    batch_store[batch_id] = [(f, f.name) for f in batch_all_output_files]
+
+    success_count = sum(1 for r in results if r["success"])
+    return {
+        "batch_id": batch_id,
+        "total": len(results),
+        "success_count": success_count,
+        "error_count": len(results) - success_count,
+        "has_outputs": len(batch_all_output_files) > 0,
+        "results": results,
+    }
+
+
+class GDocInfoRequest(BaseModel):
+    url: str
+
+
+class GDocConvertRequest(BaseModel):
+    url: str
+    tab_mode: str = "auto"  # 'auto', 'single', 'all'
+    tab_id: Optional[str] = None
+    dpi: int = 150
+
+
+@app.post("/api/gdoc/info")
+async def get_gdoc_info(req: GDocInfoRequest):
+    """Lấy trước thông tin tiêu đề và danh sách các tabs của tài liệu Google Docs."""
+    doc_id, detected_tab_id = gdoc_converter.parse_google_doc_url(req.url)
+    if not doc_id:
+        return {
+            "success": False,
+            "error": "Đường dẫn không hợp lệ. Vui lòng nhập liên kết Google Docs hợp lệ (chứa docs.google.com/document/d/...)."
+        }
+
+    meta = await run_in_threadpool(gdoc_converter.fetch_doc_metadata, doc_id)
+    if not meta["success"]:
+        return {
+            "success": False,
+            "error": meta["error"]
+        }
+
+    detected_tab_title = None
+    if detected_tab_id:
+        for t in meta["tabs"]:
+            if t["id"] == detected_tab_id:
+                detected_tab_title = t["title"]
+                break
+
+    return {
+        "success": True,
+        "doc_id": doc_id,
+        "title": meta["title"],
+        "tabs": meta["tabs"],
+        "tab_count": len(meta["tabs"]),
+        "detected_tab_id": detected_tab_id,
+        "detected_tab_title": detected_tab_title,
+    }
+
+
+@app.post("/api/convert-gdoc")
+async def convert_gdoc(req: GDocConvertRequest):
+    """
+    Chuyển đổi Google Docs:
+    - Nếu có chỉ định tab hoặc tab_mode='single': chỉ chuyển tab đó.
+    - Nếu link tổng hoặc tab_mode='all': chuyển toàn bộ các tab vào từng thư mục riêng.
+    """
+    batch_id = uuid.uuid4().hex[:10]
+
+    conv_result = await run_in_threadpool(
+        gdoc_converter.convert_google_doc,
+        url=req.url,
+        output_base_dir=OUTPUT_DIR,
+        dpi=req.dpi,
+        tab_mode=req.tab_mode,
+        selected_tab_id=req.tab_id,
+        batch_prefix=batch_id
+    )
+
+    if not conv_result.success:
+        return JSONResponse(
+            status_code=400,
+            content={
+                "success": False,
+                "error": conv_result.error or "Chuyển đổi Google Docs thất bại."
+            }
+        )
+
+    # Lưu lại danh sách file vào batch_store với cấu trúc (path, arcname)
+    batch_store[batch_id] = conv_result.relative_archive_files
+
+    # Chuẩn bị dữ liệu trả về cho frontend
+    tabs_data = []
+    for tr in conv_result.tab_results:
+        tab_files = []
+        for f in tr.output_files:
+            rel_path = str(f.relative_to(OUTPUT_DIR)).replace("\\", "/")
+            tab_files.append({
+                "filename": f.name,
+                "relative_path": rel_path,
+                "size_bytes": f.stat().st_size if f.exists() else 0,
+                "is_image": True,
+                "download_url": f"/api/download/{rel_path}",
+                "preview_url": f"/api/preview/{rel_path}",
+            })
+
+        tabs_data.append({
+            "tab_id": tr.tab_id,
+            "tab_title": tr.tab_title,
+            "folder_name": tr.folder_name,
+            "page_count": tr.page_count,
+            "error": tr.error,
+            "output_files": tab_files,
+        })
+
+    return {
+        "success": True,
+        "batch_id": batch_id,
+        "doc_id": conv_result.doc_id,
+        "doc_title": conv_result.doc_title,
+        "is_single_tab": conv_result.is_single_tab,
+        "total_tabs": len(conv_result.tab_results),
+        "total_pages": conv_result.total_pages,
+        "message": conv_result.message,
+        "tabs": tabs_data,
+        "has_outputs": conv_result.total_pages > 0,
+    }
+
+
+class ParseRangesRequest(BaseModel):
+    range_text: str
+    total_pages: Optional[int] = None
+
+
+@app.post("/api/pdf/parse-ranges")
+async def parse_ranges_endpoint(req: ParseRangesRequest):
+    """Phân tích nhanh cú pháp các khoảng trang PDF phục vụ kiểm tra và hiển thị xem trước trực tiếp."""
+    try:
+        items = pdf_splitter.parse_page_ranges(req.range_text, total_pages=req.total_pages)
+        return {
+            "success": True,
+            "items": [
+                {
+                    "start": it.start,
+                    "end": it.end,
+                    "page_count": it.page_count,
+                    "label": it.label,
+                    "tag": it.tag,
+                    "display_text": it.display_text,
+                }
+                for it in items
+            ],
+        }
+    except Exception as e:
+        return {
+            "success": False,
+            "error": str(e),
+        }
+
+
+@app.post("/api/pdf/info")
+async def get_pdf_info_endpoint(file: UploadFile = File(...)):
+    """Trích xuất thông tin trang và metadata của file PDF (hỗ trợ file dung lượng lớn tới 1GB)."""
+    if not file:
+        raise HTTPException(status_code=400, detail="Không có file nào được tải lên.")
+
+    original_filename = file.filename or "document.pdf"
+    safe_stem = Path(original_filename).stem
+    temp_input_path = UPLOADS_DIR / f"info_{safe_stem}_{uuid.uuid4().hex[:6]}.pdf"
+
+    try:
+        with open(temp_input_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer, length=1024 * 1024)
+
+        info = await run_in_threadpool(pdf_splitter.get_pdf_info, temp_input_path)
+        info["filename"] = original_filename
+        return info
+    except Exception as e:
+        return JSONResponse(status_code=400, content={"success": False, "error": str(e)})
+    finally:
+        if temp_input_path.exists():
+            try:
+                temp_input_path.unlink()
+            except Exception:
+                pass
+
+
+@app.post("/api/pdf/split")
+async def split_pdf_endpoint(
+    file: UploadFile = File(...),
+    range_text: str = Form("3-15\n16-29\n30-43"),
+    split_mode: str = Form("ranges"),
+    fixed_count: int = Form(10),
+):
+    """
+    Xử lý cắt file PDF thành nhiều phần theo khoảng trang hoặc chế độ đã chọn.
+    Tối ưu hóa bộ nhớ cho file dung lượng lớn lên tới 1GB (1024MB).
+    """
+    if not file:
+        raise HTTPException(status_code=400, detail="Không có file PDF nào được tải lên.")
+
+    original_filename = file.filename or "document.pdf"
+    safe_stem = Path(original_filename).stem
+    batch_id = uuid.uuid4().hex[:10]
+    temp_input_path = UPLOADS_DIR / f"{safe_stem}_{uuid.uuid4().hex[:6]}.pdf"
+
+    try:
+        # Lưu file upload vào thư mục tạm bằng streaming chunks (1MB) tránh tràn RAM với file lớn 1GB
+        with open(temp_input_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer, length=1024 * 1024)
+
+        conv_result: ConversionResult = await run_in_threadpool(
+            pdf_splitter.split_pdf,
+            input_path=temp_input_path,
+            output_dir=OUTPUT_DIR,
+            range_text=range_text,
+            split_mode=split_mode,
+            fixed_count=fixed_count,
+            batch_prefix=batch_id,
+        )
+
+        if not conv_result.success:
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "success": False,
+                    "error": conv_result.error or "Cắt PDF thất bại."
+                }
+            )
+
+        items = conv_result.extra_data.get("items", [])
+        batch_folder_name = conv_result.extra_data.get("batch_folder_name", "")
+
+        # Lưu danh sách file vào batch_store để hỗ trợ tải toàn bộ qua ZIP
+        batch_store[batch_id] = [
+            (OUTPUT_DIR / item["relative_path"], item["filename"])
+            for item in items
+        ]
+
+        return {
+            "success": True,
+            "batch_id": batch_id,
+            "original_name": original_filename,
+            "batch_folder_name": batch_folder_name,
+            "total_pages": conv_result.extra_data.get("total_pages", 0),
+            "split_count": conv_result.extra_data.get("split_count", len(items)),
+            "message": conv_result.message,
+            "items": items,
+            "has_outputs": len(items) > 0,
+        }
+
+    except Exception as e:
+        return JSONResponse(
+            status_code=500,
+            content={
+                "success": False,
+                "error": f"Lỗi hệ thống khi xử lý PDF: {str(e)}"
+            }
+        )
+    finally:
+        if temp_input_path.exists():
+            try:
+                temp_input_path.unlink()
+            except Exception:
+                pass
+
+
+@app.post("/api/pdf/unlock")
+async def unlock_pdf_endpoint(
+    files: List[UploadFile] = File(...),
+    password: str = Form(""),
+):
+    """
+    Loại bỏ mật khẩu bảo vệ cho một hoặc nhiều file PDF khi đã biết mật khẩu.
+    """
+    if not files:
+        raise HTTPException(status_code=400, detail="Không có file PDF nào được tải lên.")
+
+    batch_id = uuid.uuid4().hex[:10]
+    results = []
+    batch_all_output_files = []
+
+    for upload_file in files:
+        original_name = upload_file.filename or "document.pdf"
+        suffix = Path(original_name).suffix.lower()
+
+        if suffix != ".pdf":
+            results.append({
+                "original_name": original_name,
+                "success": False,
+                "message": "",
+                "error": f"Định dạng '{suffix or 'không xác định'}' không phải file PDF (.pdf).",
+                "was_encrypted": False,
+                "page_count": 0,
+                "output_file": None,
+            })
+            continue
+
+        safe_stem = Path(original_name).stem
+        temp_input_path = UPLOADS_DIR / f"unlock_{safe_stem}_{uuid.uuid4().hex[:6]}.pdf"
+
+        try:
+            with open(temp_input_path, "wb") as buffer:
+                shutil.copyfileobj(upload_file.file, buffer, length=1024 * 1024)
+
+            conv_result: ConversionResult = await run_in_threadpool(
+                pdf_unlocker.unlock_pdf,
+                input_path=temp_input_path,
+                output_dir=OUTPUT_DIR,
+                password=password,
+                original_filename=original_name,
+                batch_prefix=batch_id,
+            )
+
+            output_file_info = None
+            if conv_result.success and conv_result.extra_data:
+                rel_path = conv_result.extra_data.get("relative_path", "")
+                out_filename = conv_result.extra_data.get("filename", "")
+                if rel_path:
+                    batch_all_output_files.append((OUTPUT_DIR / rel_path, out_filename))
+                output_file_info = {
+                    "filename": out_filename,
+                    "relative_path": rel_path,
+                    "size_bytes": conv_result.extra_data.get("size_bytes", 0),
+                    "page_count": conv_result.extra_data.get("page_count", 0),
+                    "download_url": conv_result.extra_data.get("download_url", ""),
+                }
+
+            results.append({
+                "original_name": original_name,
+                "success": conv_result.success,
+                "message": conv_result.message,
+                "error": conv_result.error,
+                "was_encrypted": conv_result.extra_data.get("was_encrypted", False) if conv_result.extra_data else False,
+                "page_count": conv_result.extra_data.get("page_count", 0) if conv_result.extra_data else 0,
+                "output_file": output_file_info,
+            })
+        except Exception as e:
+            results.append({
+                "original_name": original_name,
+                "success": False,
+                "message": "",
+                "error": f"Lỗi hệ thống khi xử lý PDF: {str(e)}",
+                "was_encrypted": False,
+                "page_count": 0,
+                "output_file": None,
+            })
+        finally:
+            if temp_input_path.exists():
+                try:
+                    temp_input_path.unlink()
+                except Exception:
+                    pass
+
+    batch_store[batch_id] = batch_all_output_files
+    success_count = sum(1 for r in results if r["success"])
+
+    return {
+        "success": success_count > 0,
+        "batch_id": batch_id,
+        "total": len(results),
+        "success_count": success_count,
+        "error_count": len(results) - success_count,
+        "has_outputs": len(batch_all_output_files) > 0,
+        "results": results,
+    }
+
+
+@app.get("/api/download/{filepath:path}")
+async def download_file(filepath: str):
+    """Tải một file kết quả cụ thể (hỗ trợ file nằm trong thư mục con)."""
+    target_path = (OUTPUT_DIR / filepath).resolve()
+    # Kiểm tra an toàn bảo mật, chống path traversal
+    if not str(target_path).startswith(str(OUTPUT_DIR.resolve())):
+        raise HTTPException(status_code=403, detail="Yêu cầu không hợp lệ.")
+    if not target_path.exists() or not target_path.is_file():
+        raise HTTPException(status_code=404, detail="File không tồn tại hoặc đã bị xóa.")
+    return FileResponse(str(target_path), filename=target_path.name)
+
+
+@app.get("/api/preview/{filepath:path}")
+async def preview_image(filepath: str):
+    """Xem trước trực tiếp file ảnh trên trình duyệt (hỗ trợ file nằm trong thư mục con)."""
+    target_path = (OUTPUT_DIR / filepath).resolve()
+    # Kiểm tra an toàn bảo mật, chống path traversal
+    if not str(target_path).startswith(str(OUTPUT_DIR.resolve())):
+        raise HTTPException(status_code=403, detail="Yêu cầu không hợp lệ.")
+    if not target_path.exists() or not target_path.is_file():
+        raise HTTPException(status_code=404, detail="Ảnh không tồn tại.")
+    
+    ext = target_path.suffix.lower()
+    media_type = "image/png"
+    if ext in [".jpg", ".jpeg"]:
+        media_type = "image/jpeg"
+    elif ext == ".webp":
+        media_type = "image/webp"
+
+    return FileResponse(str(target_path), media_type=media_type)
+
+
+@app.get("/api/download-batch-zip/{batch_id}")
+async def download_batch_zip(batch_id: str):
+    """Đóng gói tất cả file kết quả của batch thành file ZIP để tải về toàn bộ, giữ nguyên cấu trúc thư mục."""
+    file_list = batch_store.get(batch_id, [])
+    if not file_list:
+        raise HTTPException(status_code=404, detail="Không tìm thấy file kết quả cho batch này.")
+
+    zip_filename = f"converted_files_{batch_id}.zip"
+    zip_path = OUTPUT_DIR / zip_filename
+
+    # Nén tất cả file vào ZIP (bật allowZip64 cho phép các file lớn vượt quá giới hạn 2GB/4GB)
+    with zipfile.ZipFile(str(zip_path), "w", zipfile.ZIP_DEFLATED, allowZip64=True) as zipf:
+        for item in file_list:
+            if isinstance(item, (tuple, list)):
+                file_path, arcname = item
+            else:
+                file_path = item
+                arcname = file_path.name
+
+            file_path = Path(file_path)
+            if file_path.exists():
+                zipf.write(str(file_path), arcname=arcname)
+
+    return FileResponse(
+        str(zip_path),
+        media_type="application/zip",
+        filename=zip_filename
+    )
+
+
+@app.post("/api/open-output-folder")
+async def open_output_folder():
+    """Tiện ích mở thư mục output trực tiếp trên File Explorer của Windows."""
+    try:
+        os.startfile(str(OUTPUT_DIR))
+        return {"success": True, "message": "Đã mở thư mục output."}
+    except Exception as e:
+        return {"success": False, "message": str(e)}
