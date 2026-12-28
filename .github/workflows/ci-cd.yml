@@ -98,7 +98,7 @@ jobs:
             PREV_IMAGE_ID=$(docker images -q "${IMAGE}:latest" || true)
 
             docker compose pull file-converter
-            docker compose run --rm --no-deps file-converter alembic upgrade head
+            docker compose run -T --rm --no-deps file-converter alembic upgrade head
 
             if ! docker rollout file-converter; then
               echo "::error::Rollout failed! Attempting rollback..."
