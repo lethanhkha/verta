@@ -8,6 +8,7 @@ import {
   Lock,
   LogIn,
   LogOut,
+  MonitorDown,
   ShieldCheck,
   Sparkles,
   X,
@@ -204,6 +205,16 @@ export function SidebarRail({
           >
             Gói Pro • Sắp ra mắt
           </button>
+
+          <a
+            href="https://github.com/lethanhkha/verta/releases/latest"
+            target="_blank"
+            rel="noreferrer"
+            className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-white/[0.05] transition-colors"
+          >
+            <MonitorDown className="h-3.5 w-3.5 shrink-0" />
+            <span>Tải Verta Desktop (Windows)</span>
+          </a>
         </div>
       </div>
     </div>
