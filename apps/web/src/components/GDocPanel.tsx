@@ -13,6 +13,7 @@ import {
   convertGDoc,
   formatBytes,
   getGDocInfo,
+  resolveApiUrl,
   type GDocConvertResponse,
   type GDocInfoResponse,
 } from '../lib/engineClient';
@@ -234,7 +235,7 @@ export function GDocPanel({ initialUrl = '', onCloudCompleted, onNotify }: GDocP
             </div>
             {result.batch_id && result.has_outputs && (
               <a
-                href={`/api/download-batch-zip/${result.batch_id}`}
+                href={resolveApiUrl(`/api/download-batch-zip/${result.batch_id}`)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[#8B5CF6] hover:bg-[#7C3AED] text-white transition-colors"
               >
                 <Download className="h-3.5 w-3.5" />
@@ -268,7 +269,7 @@ export function GDocPanel({ initialUrl = '', onCloudCompleted, onNotify }: GDocP
                           className="block w-full aspect-[4/3] bg-[#0B0D12] overflow-hidden"
                         >
                           <img
-                            src={file.preview_url}
+                            src={resolveApiUrl(file.preview_url)}
                             alt={file.filename}
                             className="w-full h-full object-cover hover:scale-[1.03] transition-transform"
                           />
@@ -276,7 +277,7 @@ export function GDocPanel({ initialUrl = '', onCloudCompleted, onNotify }: GDocP
                         <div className="flex items-center justify-between gap-1.5 px-2.5 py-2 text-[11px]">
                           <span className="truncate text-[#CBD5E1]">{file.filename}</span>
                           <a
-                            href={file.download_url}
+                            href={resolveApiUrl(file.download_url)}
                             download
                             title={formatBytes(file.size_bytes)}
                             className="p-1 rounded text-[#C4B5FD] hover:bg-[#8B5CF6]/20 shrink-0"
@@ -305,7 +306,7 @@ export function GDocPanel({ initialUrl = '', onCloudCompleted, onNotify }: GDocP
           <div className="relative z-10 max-w-4xl max-h-[85vh] rounded-2xl bg-[#141821] border border-white/[0.10] p-3 flex flex-col gap-2">
             <div className="flex items-center justify-end gap-2">
               <a
-                href={previewUrl}
+                href={resolveApiUrl(previewUrl)}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs text-[#94A3B8] hover:text-[#F8FAFC]"
@@ -323,7 +324,7 @@ export function GDocPanel({ initialUrl = '', onCloudCompleted, onNotify }: GDocP
               </button>
             </div>
             <img
-              src={previewUrl}
+              src={resolveApiUrl(previewUrl)}
               alt="Xem trước trang Google Docs"
               className="max-h-[72vh] w-auto object-contain rounded-lg"
             />

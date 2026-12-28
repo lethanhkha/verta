@@ -56,5 +56,5 @@ REDIS_URL = os.environ.get("REDIS_URL", "").strip()
 # Allowed CORS origins (regex supports localhost dev, Tauri WebView, and production domain)
 CORS_ORIGIN_REGEX = os.environ.get(
     "CORS_ORIGIN_REGEX",
-    r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$|^https://convert\.lethanhkha\.id\.vn$|^tauri://localhost$|^https://tauri\.localhost$",
+    r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$|^https://convert\.lethanhkha\.id\.vn$|^tauri://localhost$|^https?://tauri\.localhost$",
 )

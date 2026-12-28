@@ -20,6 +20,7 @@ import {
   detectRuntime,
   fetchPlans,
   fetchUsage,
+  isTauriDesktop,
   logoutCookie,
   type PlanInfo,
   type RuntimeStatus,
@@ -69,7 +70,8 @@ export default function App() {
     };
   }, []);
 
-  const isLocal = runtime?.mode === 'tauri-native' || runtime?.mode === 'local-agent';
+  const isDesktopApp = runtime?.mode === 'tauri-native' || isTauriDesktop();
+  const isLocal = isDesktopApp || runtime?.mode === 'local-agent';
   const proPlan = plans.find((p) => p.code === 'pro');
 
   const handleLogout = async () => {
@@ -98,6 +100,7 @@ export default function App() {
         onOpenAuth={() => setAuthOpen(true)}
         onLogout={handleLogout}
         onOpenProInfo={() => setProOpen(true)}
+        isDesktopApp={isDesktopApp}
       />
 
       <main className="flex-1 flex flex-col min-w-0">
@@ -133,14 +136,16 @@ export default function App() {
             )}
           </div>
 
-          <a
-            href="/classic"
-            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium text-[#CBD5E1] bg-white/[0.04] border border-white/[0.08] hover:bg-white/[0.08] hover:text-[#F8FAFC] transition-colors whitespace-nowrap"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Quay lại bản cổ điển</span>
-            <span className="sm:hidden">Bản cũ</span>
-          </a>
+          {!isDesktopApp && (
+            <a
+              href="/classic"
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium text-[#CBD5E1] bg-white/[0.04] border border-white/[0.08] hover:bg-white/[0.08] hover:text-[#F8FAFC] transition-colors whitespace-nowrap"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Quay lại bản cổ điển</span>
+              <span className="sm:hidden">Bản cũ</span>
+            </a>
+          )}
         </header>
 
         {/* Workspace Canvas */}

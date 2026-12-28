@@ -17,6 +17,7 @@ import {
   imagesToPdf,
   mergePdfs,
   pdfToImages,
+  resolveApiUrl,
   type PdfSingleOutputResponse,
   type PdfToImagesResponse,
 } from '../lib/engineClient';
@@ -355,7 +356,7 @@ export function PdfToolkitPanel({ onCloudCompleted, onNotify }: PdfToolkitPanelP
             </div>
           </div>
           <a
-            href={singleResult.download_url}
+            href={resolveApiUrl(singleResult.download_url)}
             download
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-[#8B5CF6] hover:bg-[#7C3AED] text-white transition-colors shrink-0"
           >
@@ -373,7 +374,7 @@ export function PdfToolkitPanel({ onCloudCompleted, onNotify }: PdfToolkitPanelP
             </span>
             {imagesResult.batch_id && (
               <a
-                href={`/api/download-batch-zip/${imagesResult.batch_id}`}
+                href={resolveApiUrl(`/api/download-batch-zip/${imagesResult.batch_id}`)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[#8B5CF6] hover:bg-[#7C3AED] text-white transition-colors"
               >
                 <Download className="h-3.5 w-3.5" />
@@ -393,7 +394,7 @@ export function PdfToolkitPanel({ onCloudCompleted, onNotify }: PdfToolkitPanelP
                   className="block w-full aspect-[4/3] bg-[#0B0D12] overflow-hidden"
                 >
                   <img
-                    src={item.preview_url}
+                    src={resolveApiUrl(item.preview_url)}
                     alt={item.filename}
                     className="w-full h-full object-cover hover:scale-[1.03] transition-transform"
                   />
@@ -401,7 +402,7 @@ export function PdfToolkitPanel({ onCloudCompleted, onNotify }: PdfToolkitPanelP
                 <div className="flex items-center justify-between gap-1.5 px-2.5 py-2 text-[11px]">
                   <span className="truncate text-[#CBD5E1]">{item.filename}</span>
                   <a
-                    href={item.download_url}
+                    href={resolveApiUrl(item.download_url)}
                     download
                     title={formatBytes(item.size_bytes)}
                     className="p-1 rounded text-[#C4B5FD] hover:bg-[#8B5CF6]/20 shrink-0"
@@ -426,7 +427,7 @@ export function PdfToolkitPanel({ onCloudCompleted, onNotify }: PdfToolkitPanelP
           <div className="relative z-10 max-w-4xl max-h-[85vh] rounded-2xl bg-[#141821] border border-white/[0.10] p-3 flex flex-col gap-2">
             <div className="flex items-center justify-end gap-2">
               <a
-                href={previewUrl}
+                href={resolveApiUrl(previewUrl)}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs text-[#94A3B8] hover:text-[#F8FAFC]"
@@ -444,7 +445,7 @@ export function PdfToolkitPanel({ onCloudCompleted, onNotify }: PdfToolkitPanelP
               </button>
             </div>
             <img
-              src={previewUrl}
+              src={resolveApiUrl(previewUrl)}
               alt="Xem trước trang PDF"
               className="max-h-[72vh] w-auto object-contain rounded-lg"
             />

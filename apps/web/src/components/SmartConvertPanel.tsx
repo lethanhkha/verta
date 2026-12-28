@@ -15,6 +15,7 @@ import {
   convertFiles,
   formatBytes,
   openOutputFolder,
+  resolveApiUrl,
   type ConvertBatchResponse,
 } from '../lib/engineClient';
 
@@ -249,7 +250,7 @@ export function SmartConvertPanel({
               )}
               {batch.has_outputs && (
                 <a
-                  href={`/api/download-batch-zip/${batch.batch_id}`}
+                  href={resolveApiUrl(`/api/download-batch-zip/${batch.batch_id}`)}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[#8B5CF6] hover:bg-[#7C3AED] text-white transition-colors"
                 >
                   <Download className="h-3.5 w-3.5" />
@@ -299,7 +300,7 @@ export function SmartConvertPanel({
                             title="Xem trước ảnh"
                           >
                             <img
-                              src={out.preview_url}
+                              src={resolveApiUrl(out.preview_url)}
                               alt={out.filename}
                               className="h-full w-full object-cover"
                             />
@@ -308,7 +309,7 @@ export function SmartConvertPanel({
                         <span className="max-w-[180px] truncate text-[#E2E8F0]">{out.filename}</span>
                         <span className="text-[#94A3B8] tabular-nums">{formatBytes(out.size_bytes)}</span>
                         <a
-                          href={out.download_url}
+                          href={resolveApiUrl(out.download_url)}
                           download
                           aria-label={`Tải ${out.filename}`}
                           className="p-1 rounded text-[#C4B5FD] hover:bg-[#8B5CF6]/20 transition-colors"
@@ -342,7 +343,7 @@ export function SmartConvertPanel({
           <div className="relative z-10 max-w-4xl max-h-[85vh] rounded-2xl bg-[#141821] border border-white/[0.10] p-3 flex flex-col gap-2">
             <div className="flex items-center justify-end gap-2">
               <a
-                href={previewUrl}
+                href={resolveApiUrl(previewUrl)}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-white/[0.06]"
@@ -360,7 +361,7 @@ export function SmartConvertPanel({
               </button>
             </div>
             <img
-              src={previewUrl}
+              src={resolveApiUrl(previewUrl)}
               alt="Xem trước kết quả"
               className="max-h-[72vh] w-auto object-contain rounded-lg"
             />

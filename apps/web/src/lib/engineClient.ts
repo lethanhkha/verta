@@ -220,6 +220,61 @@ declare global {
   }
 }
 
+const CLOUD_API_ORIGIN = 'https://convert.lethanhkha.id.vn';
+const DESKTOP_JWT_KEY = 'verta_desktop_jwt';
+let activeApiOrigin = '';
+
+export function isTauriDesktop(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__);
+}
+
+export function getApiBase(): string {
+  if (!isTauriDesktop()) return '';
+  return activeApiOrigin || CLOUD_API_ORIGIN;
+}
+
+export function resolveApiUrl(path: string): string {
+  if (!path) return path;
+  if (/^https?:\/\//i.test(path)) return path;
+  const base = getApiBase();
+  return `${base}${path.startsWith('/') ? path : `/${path}`}`;
+}
+
+function getDesktopToken(): string | null {
+  if (!isTauriDesktop()) return null;
+  try {
+    return window.localStorage.getItem(DESKTOP_JWT_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function setDesktopToken(token: string | null): void {
+  if (!isTauriDesktop()) return;
+  try {
+    if (token) {
+      window.localStorage.setItem(DESKTOP_JWT_KEY, token);
+    } else {
+      window.localStorage.removeItem(DESKTOP_JWT_KEY);
+    }
+  } catch {
+    // Ignore storage quota / access error
+  }
+}
+
+function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
+  const token = getDesktopToken();
+  if (token && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+  return fetch(resolveApiUrl(path), {
+    ...init,
+    headers,
+    credentials: 'include',
+  });
+}
+
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
   const units = ['B', 'KB', 'MB', 'GB'];
@@ -250,7 +305,26 @@ async function extractErrorMessage(res: Response, fallback: string): Promise<str
 }
 
 export async function detectRuntime(): Promise<RuntimeStatus> {
-  if (typeof window !== 'undefined' && window.__TAURI_INTERNALS__) {
+  if (isTauriDesktop()) {
+    // Prefer local Python agent if running alongside desktop app, else Cloud API
+    try {
+      const localRes = await fetchWithTimeout('http://127.0.0.1:8088/api/health', 900);
+      if (localRes.ok) {
+        const health = (await localRes.json()) as HealthInfo;
+        if (health?.status === 'ok') {
+          activeApiOrigin = 'http://127.0.0.1:8088';
+          return {
+            mode: 'tauri-native',
+            label: 'Local Desktop Engine',
+            health,
+          };
+        }
+      }
+    } catch {
+      // Fall back to Cloud API for document/account endpoints
+    }
+
+    activeApiOrigin = CLOUD_API_ORIGIN;
     return {
       mode: 'tauri-native',
       label: 'Local Desktop Engine',
@@ -297,7 +371,7 @@ export async function detectRuntime(): Promise<RuntimeStatus> {
 
 export async function fetchUsage(): Promise<UsageInfo | null> {
   try {
-    const res = await fetch('/api/me/usage', { credentials: 'include' });
+    const res = await apiFetch('/api/me/usage');
     if (!res.ok) return null;
     return (await res.json()) as UsageInfo;
   } catch {
@@ -307,7 +381,7 @@ export async function fetchUsage(): Promise<UsageInfo | null> {
 
 export async function fetchPlans(): Promise<PlanInfo[]> {
   try {
-    const res = await fetch('/api/plans', { credentials: 'include' });
+    const res = await apiFetch('/api/plans');
     if (!res.ok) return [];
     return (await res.json()) as PlanInfo[];
   } catch {
@@ -319,6 +393,27 @@ export async function loginWithCookie(email: string, password: string): Promise<
   const body = new URLSearchParams();
   body.set('username', email);
   body.set('password', password);
+
+  if (isTauriDesktop()) {
+    const res = await fetch(resolveApiUrl('/api/auth/jwt/login'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: body.toString(),
+    });
+    if (!res.ok) {
+      const msg = await extractErrorMessage(res, 'Đăng nhập thất bại.');
+      if (msg === 'LOGIN_BAD_CREDENTIALS') {
+        throw new Error('Email hoặc mật khẩu không đúng.');
+      }
+      throw new Error(msg);
+    }
+    const data = (await res.json()) as { access_token?: string };
+    if (!data.access_token) {
+      throw new Error('Không nhận được token đăng nhập.');
+    }
+    setDesktopToken(data.access_token);
+    return;
+  }
 
   const res = await fetch('/api/auth/cookie/login', {
     method: 'POST',
@@ -341,9 +436,8 @@ export async function registerAccount(
   password: string,
   displayName: string,
 ): Promise<void> {
-  const res = await fetch('/api/auth/register', {
+  const res = await apiFetch('/api/auth/register', {
     method: 'POST',
-    credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       email,
@@ -364,6 +458,10 @@ export async function registerAccount(
 }
 
 export async function logoutCookie(): Promise<void> {
+  if (isTauriDesktop()) {
+    setDesktopToken(null);
+    return;
+  }
   await fetch('/api/auth/cookie/logout', {
     method: 'POST',
     credentials: 'include',
@@ -380,9 +478,8 @@ export async function convertFiles(
   form.append('mode', mode);
   form.append('dpi', String(dpi));
 
-  const res = await fetch('/api/convert', {
+  const res = await apiFetch('/api/convert', {
     method: 'POST',
-    credentials: 'include',
     body: form,
   });
   if (!res.ok) {
@@ -392,9 +489,8 @@ export async function convertFiles(
 }
 
 export async function getGDocInfo(url: string): Promise<GDocInfoResponse> {
-  const res = await fetch('/api/gdoc/info', {
+  const res = await apiFetch('/api/gdoc/info', {
     method: 'POST',
-    credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ url }),
   });
@@ -410,9 +506,8 @@ export async function convertGDoc(payload: {
   tab_id?: string | null;
   dpi: number;
 }): Promise<GDocConvertResponse> {
-  const res = await fetch('/api/convert-gdoc', {
+  const res = await apiFetch('/api/convert-gdoc', {
     method: 'POST',
-    credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
@@ -425,9 +520,8 @@ export async function convertGDoc(payload: {
 export async function getPdfInfo(file: File): Promise<PdfInfoResponse> {
   const form = new FormData();
   form.append('file', file);
-  const res = await fetch('/api/pdf/info', {
+  const res = await apiFetch('/api/pdf/info', {
     method: 'POST',
-    credentials: 'include',
     body: form,
   });
   if (!res.ok) {
@@ -440,9 +534,8 @@ export async function parsePdfRanges(
   rangeText: string,
   totalPages?: number,
 ): Promise<{ success: boolean; items?: PdfParsedRange[]; error?: string }> {
-  const res = await fetch('/api/pdf/parse-ranges', {
+  const res = await apiFetch('/api/pdf/parse-ranges', {
     method: 'POST',
-    credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       range_text: rangeText,
@@ -467,9 +560,8 @@ export async function splitPdf(payload: {
   form.append('split_mode', payload.split_mode);
   form.append('fixed_count', String(payload.fixed_count));
 
-  const res = await fetch('/api/pdf/split', {
+  const res = await apiFetch('/api/pdf/split', {
     method: 'POST',
-    credentials: 'include',
     body: form,
   });
   if (!res.ok) {
@@ -483,9 +575,8 @@ export async function unlockPdf(files: File[], password: string): Promise<PdfUnl
   files.forEach((f) => form.append('files', f));
   form.append('password', password);
 
-  const res = await fetch('/api/pdf/unlock', {
+  const res = await apiFetch('/api/pdf/unlock', {
     method: 'POST',
-    credentials: 'include',
     body: form,
   });
   if (!res.ok) {
@@ -495,9 +586,8 @@ export async function unlockPdf(files: File[], password: string): Promise<PdfUnl
 }
 
 export async function openOutputFolder(): Promise<{ success: boolean; message: string }> {
-  const res = await fetch('/api/open-output-folder', {
+  const res = await apiFetch('/api/open-output-folder', {
     method: 'POST',
-    credentials: 'include',
   });
   if (!res.ok) {
     throw new Error('Không thể mở thư mục output.');
@@ -513,9 +603,8 @@ export async function mergePdfs(
   files.forEach((f) => form.append('files', f));
   form.append('output_name', outputName);
 
-  const res = await fetch('/api/pdf/merge', {
+  const res = await apiFetch('/api/pdf/merge', {
     method: 'POST',
-    credentials: 'include',
     body: form,
   });
   if (!res.ok) {
@@ -532,9 +621,8 @@ export async function compressPdf(
   form.append('file', file);
   form.append('level', level);
 
-  const res = await fetch('/api/pdf/compress', {
+  const res = await apiFetch('/api/pdf/compress', {
     method: 'POST',
-    credentials: 'include',
     body: form,
   });
   if (!res.ok) {
@@ -553,9 +641,8 @@ export async function pdfToImages(
   form.append('image_format', imageFormat);
   form.append('dpi', String(dpi));
 
-  const res = await fetch('/api/pdf/to-images', {
+  const res = await apiFetch('/api/pdf/to-images', {
     method: 'POST',
-    credentials: 'include',
     body: form,
   });
   if (!res.ok) {
@@ -572,9 +659,8 @@ export async function imagesToPdf(
   files.forEach((f) => form.append('files', f));
   form.append('output_name', outputName);
 
-  const res = await fetch('/api/images/to-pdf', {
+  const res = await apiFetch('/api/images/to-pdf', {
     method: 'POST',
-    credentials: 'include',
     body: form,
   });
   if (!res.ok) {

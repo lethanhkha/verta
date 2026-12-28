@@ -4,6 +4,7 @@ import {
   formatBytes,
   getPdfInfo,
   parsePdfRanges,
+  resolveApiUrl,
   splitPdf,
   type PdfInfoResponse,
   type PdfParsedRange,
@@ -258,7 +259,7 @@ export function PdfSplitPanel({ onCloudCompleted, onNotify }: PdfSplitPanelProps
             </div>
             {result.batch_id && result.has_outputs && (
               <a
-                href={`/api/download-batch-zip/${result.batch_id}`}
+                href={resolveApiUrl(`/api/download-batch-zip/${result.batch_id}`)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[#8B5CF6] hover:bg-[#7C3AED] text-white transition-colors"
               >
                 <Download className="h-3.5 w-3.5" />
@@ -276,7 +277,7 @@ export function PdfSplitPanel({ onCloudCompleted, onNotify }: PdfSplitPanelProps
                   </div>
                 </div>
                 <a
-                  href={item.download_url}
+                  href={resolveApiUrl(item.download_url)}
                   download
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white/[0.04] border border-white/[0.08] text-[#F8FAFC] hover:bg-[#8B5CF6]/20 transition-colors shrink-0"
                 >
