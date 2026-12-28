@@ -34,9 +34,9 @@ interface SmartConvertPanelProps {
 const MODE_COPY = {
   auto: {
     title: 'Tự động nhận diện',
-    subtitle: 'Kéo thả ảnh WebP, tài liệu Word (.doc/.docx), hoặc file văn bản TXT. Hệ thống tự chọn bộ chuyển đổi phù hợp.',
-    accept: '.webp,.doc,.docx,.txt,.pdf',
-    hint: 'Hỗ trợ .webp, .doc, .docx, .txt, .pdf',
+    subtitle: 'Kéo thả ảnh WebP/HEIC, tài liệu Word (.doc/.docx), hoặc file văn bản TXT. Hệ thống tự chọn bộ chuyển đổi phù hợp.',
+    accept: '.webp,.heic,.heif,.doc,.docx,.txt,.pdf',
+    hint: 'Hỗ trợ .webp, .heic, .heif, .doc, .docx, .txt, .pdf',
     apiMode: 'auto',
     showDpi: true,
   },
