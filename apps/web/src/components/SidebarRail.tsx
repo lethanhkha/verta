@@ -67,9 +67,15 @@ export function SidebarRail({
   onLogout,
   onOpenProInfo,
 }: SidebarRailProps) {
+  const isAdmin = usage?.plan_tier === 'admin';
+  const isUnlimited = isAdmin || (usage !== null && usage.daily_limit === 0);
   const quotaLimit = usage?.daily_limit ?? 20;
   const quotaUsed = usage?.daily_used ?? 0;
-  const quotaPercent = quotaLimit > 0 ? Math.min(100, Math.round((quotaUsed / quotaLimit) * 100)) : 0;
+  const quotaPercent = isUnlimited
+    ? 100
+    : quotaLimit > 0
+      ? Math.min(100, Math.round((quotaUsed / quotaLimit) * 100))
+      : 0;
 
   const content = (
     <div className="flex h-full flex-col justify-between p-4">
@@ -152,7 +158,13 @@ export function SidebarRail({
                 : 'Dùng miễn phí không cần đăng nhập'}
             </div>
           </div>
-          <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-[0.02em] bg-[#8B5CF6]/18 text-[#C4B5FD] border border-[#8B5CF6]/30">
+          <span
+            className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-[0.02em] border ${
+              isAdmin
+                ? 'bg-[#F59E0B]/20 text-[#FCD34D] border-[#F59E0B]/40'
+                : 'bg-[#8B5CF6]/18 text-[#C4B5FD] border-[#8B5CF6]/30'
+            }`}
+          >
             {usage?.plan_tier ?? 'free'}
           </span>
         </div>
@@ -160,14 +172,14 @@ export function SidebarRail({
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-[11px] text-[#94A3B8]">
             <span>Cloud hôm nay</span>
-            <span className="tabular-nums text-[#F8FAFC]">
-              {usage ? `${quotaUsed}/${quotaLimit}` : '—/20'}
+            <span className={`tabular-nums ${isUnlimited ? 'text-[#10B981] font-medium' : 'text-[#F8FAFC]'}`}>
+              {usage ? (isUnlimited ? 'Không giới hạn' : `${quotaUsed}/${quotaLimit}`) : '—/20'}
             </span>
           </div>
           <div className="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden">
             <div
               className={`h-full rounded-full transition-all duration-300 ${
-                quotaPercent >= 90 ? 'bg-[#EF4444]' : 'bg-[#8B5CF6]'
+                isUnlimited ? 'bg-[#10B981]' : quotaPercent >= 90 ? 'bg-[#EF4444]' : 'bg-[#8B5CF6]'
               }`}
               style={{ width: `${quotaPercent}%` }}
             />
@@ -199,13 +211,15 @@ export function SidebarRail({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={onOpenProInfo}
-            className="w-full flex items-center justify-center px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#F59E0B]/10 text-[#FCD34D] border border-[#F59E0B]/20 hover:bg-[#F59E0B]/15 transition-colors"
-          >
-            Gói Pro • Sắp ra mắt
-          </button>
+          {!isAdmin && (
+            <button
+              type="button"
+              onClick={onOpenProInfo}
+              className="w-full flex items-center justify-center px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#F59E0B]/10 text-[#FCD34D] border border-[#F59E0B]/20 hover:bg-[#F59E0B]/15 transition-colors"
+            >
+              Gói Pro • Sắp ra mắt
+            </button>
+          )}
 
           <a
             href="https://github.com/lethanhkha/verta/releases/latest"

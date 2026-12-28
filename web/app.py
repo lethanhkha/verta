@@ -26,7 +26,13 @@ from backend.auth import (
 from backend.config import CORS_ORIGIN_REGEX, DATABASE_URL, REDIS_URL
 from backend.db import Base, async_session_maker, engine, get_async_session
 from backend.models import User
-from backend.quota import check_and_log_cloud_quota, get_usage_summary, list_plans_out, seed_default_plans
+from backend.quota import (
+    check_and_log_cloud_quota,
+    get_usage_summary,
+    list_plans_out,
+    seed_default_plans,
+    sync_admin_users,
+)
 from backend.schemas import PlanOut, UsageOut, UserCreate, UserRead, UserUpdate
 from converters import registry, ConversionResult
 from converters import google_docs as gdoc_converter
@@ -56,6 +62,7 @@ async def lifespan(_app: FastAPI):
             await conn.run_sync(Base.metadata.create_all)
     async with async_session_maker() as session:
         await seed_default_plans(session)
+        await sync_admin_users(session)
     yield
 
 

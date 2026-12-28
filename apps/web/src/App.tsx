@@ -126,7 +126,9 @@ export default function App() {
 
             {usage && (
               <span className="hidden sm:inline text-xs text-[#94A3B8] tabular-nums truncate">
-                Giới hạn Cloud: {usage.max_file_mb} MB / tệp
+                {usage.max_file_mb === 0
+                  ? 'Cloud: Không giới hạn'
+                  : `Giới hạn Cloud: ${usage.max_file_mb} MB / tệp`}
               </span>
             )}
           </div>

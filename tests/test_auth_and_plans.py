@@ -132,3 +132,35 @@ def test_register_cookie_and_jwt_flows(client):
     r_me_jwt = c.get("/api/users/me", headers={"Authorization": f"Bearer {token}"})
     assert r_me_jwt.status_code == 200
     assert r_me_jwt.json()["email"] == "asuna@verta.dev"
+
+
+def test_admin_email_auto_assigned(client):
+    c, _ = client
+
+    # Public plans endpoint must NOT expose internal 'admin' tier
+    plans = {p["code"]: p for p in c.get("/api/plans").json()}
+    assert "admin" not in plans
+
+    r_reg = c.post(
+        "/api/auth/register",
+        json={
+            "email": "thanhkhale911@gmail.com",
+            "password": "AdminStrongPassword!123",
+            "display_name": "Kha Admin",
+        },
+    )
+    assert r_reg.status_code == 201, r_reg.text
+    assert r_reg.json()["plan_tier"] == "admin"
+    assert r_reg.json()["is_superuser"] is True
+
+    r_login = c.post(
+        "/api/auth/cookie/login",
+        data={"username": "thanhkhale911@gmail.com", "password": "AdminStrongPassword!123"},
+    )
+    assert r_login.status_code in (200, 204), r_login.text
+
+    usage = c.get("/api/me/usage").json()
+    assert usage["authenticated"] is True
+    assert usage["plan_tier"] == "admin"
+    assert usage["daily_limit"] == 0
+    assert usage["max_file_mb"] == 0

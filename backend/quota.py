@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.config import (
+    ADMIN_EMAILS,
     FREE_DAILY_CLOUD_JOBS,
     FREE_MAX_CLOUD_FILE_MB,
     IS_CLOUD_DEPLOYMENT,
@@ -54,7 +55,48 @@ def _default_plans_data():
                 ensure_ascii=False,
             ),
         },
+        {
+            "code": "admin",
+            "name": "Admin",
+            "price_vnd": 0,
+            "max_cloud_file_mb": 0,  # 0 = unlimited
+            "daily_cloud_jobs": 0,  # 0 = unlimited
+            "is_available": False,
+            "features_json": json.dumps(
+                [
+                    "Toàn quyền quản trị hệ thống",
+                    "Không giới hạn lượt & dung lượng Cloud",
+                    "Xử lý Local / WASM không giới hạn",
+                ],
+                ensure_ascii=False,
+            ),
+        },
     ]
+
+
+def is_admin_user(user: Optional[User]) -> bool:
+    if user is None:
+        return False
+    return (
+        user.email.lower() in ADMIN_EMAILS
+        or user.plan_tier == "admin"
+        or bool(user.is_superuser)
+    )
+
+
+async def sync_admin_users(session: AsyncSession) -> None:
+    """Ensure configured ADMIN_EMAILS accounts always carry admin plan and superuser flag."""
+    if not ADMIN_EMAILS:
+        return
+    res = await session.execute(select(User).where(func.lower(User.email).in_(ADMIN_EMAILS)))
+    changed = False
+    for u in res.scalars().all():
+        if u.plan_tier != "admin" or not u.is_superuser:
+            u.plan_tier = "admin"
+            u.is_superuser = True
+            changed = True
+    if changed:
+        await session.commit()
 
 
 async def seed_default_plans(session: AsyncSession) -> None:
@@ -67,11 +109,15 @@ async def seed_default_plans(session: AsyncSession) -> None:
 
 
 async def list_plans_out(session: AsyncSession) -> List[PlanOut]:
-    res = await session.execute(select(Plan).order_by(Plan.price_vnd.asc(), Plan.code.asc()))
+    res = await session.execute(
+        select(Plan).where(Plan.code != "admin").order_by(Plan.price_vnd.asc(), Plan.code.asc())
+    )
     plans = res.scalars().all()
     if not plans:
         await seed_default_plans(session)
-        res = await session.execute(select(Plan).order_by(Plan.price_vnd.asc(), Plan.code.asc()))
+        res = await session.execute(
+            select(Plan).where(Plan.code != "admin").order_by(Plan.price_vnd.asc(), Plan.code.asc())
+        )
         plans = res.scalars().all()
 
     out: List[PlanOut] = []
@@ -131,10 +177,15 @@ async def get_usage_summary(
     user: Optional[User],
     request: Optional[Request],
 ) -> UsageOut:
-    plan_tier = user.plan_tier if user is not None else "free"
-    plan = await session.get(Plan, plan_tier)
-    daily_limit = plan.daily_cloud_jobs if plan is not None else FREE_DAILY_CLOUD_JOBS
-    max_file_mb = plan.max_cloud_file_mb if plan is not None else FREE_MAX_CLOUD_FILE_MB
+    if is_admin_user(user):
+        plan_tier = "admin"
+        daily_limit = 0
+        max_file_mb = 0
+    else:
+        plan_tier = user.plan_tier if user is not None else "free"
+        plan = await session.get(Plan, plan_tier)
+        daily_limit = plan.daily_cloud_jobs if plan is not None else FREE_DAILY_CLOUD_JOBS
+        max_file_mb = plan.max_cloud_file_mb if plan is not None else FREE_MAX_CLOUD_FILE_MB
     pro_plan = await session.get(Plan, "pro")
 
     client_key = hash_client_ip(request)
@@ -163,10 +214,15 @@ async def check_and_log_cloud_quota(
 ) -> None:
     """Enforce Free/Guest Cloud limits on cloud deployments and record usage."""
     client_key = hash_client_ip(request)
-    plan_tier = user.plan_tier if user is not None else "free"
-    plan = await session.get(Plan, plan_tier)
-    daily_limit = plan.daily_cloud_jobs if plan is not None else FREE_DAILY_CLOUD_JOBS
-    max_file_mb = plan.max_cloud_file_mb if plan is not None else FREE_MAX_CLOUD_FILE_MB
+    if is_admin_user(user):
+        plan_tier = "admin"
+        daily_limit = 0
+        max_file_mb = 0
+    else:
+        plan_tier = user.plan_tier if user is not None else "free"
+        plan = await session.get(Plan, plan_tier)
+        daily_limit = plan.daily_cloud_jobs if plan is not None else FREE_DAILY_CLOUD_JOBS
+        max_file_mb = plan.max_cloud_file_mb if plan is not None else FREE_MAX_CLOUD_FILE_MB
 
     if IS_CLOUD_DEPLOYMENT:
         if max_file_mb > 0 and total_bytes > max_file_mb * 1024 * 1024:

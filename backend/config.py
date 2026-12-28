@@ -43,6 +43,13 @@ FREE_DAILY_CLOUD_JOBS = int(os.environ.get("FREE_DAILY_CLOUD_JOBS", "20"))
 FREE_MAX_CLOUD_FILE_MB = int(os.environ.get("FREE_MAX_CLOUD_FILE_MB", "50"))
 PRO_MAX_CLOUD_FILE_MB = int(os.environ.get("PRO_MAX_CLOUD_FILE_MB", "500"))
 
+# Admin accounts (auto-assigned plan_tier='admin' & unlimited Cloud quota)
+ADMIN_EMAILS = {
+    e.strip().lower()
+    for e in os.environ.get("ADMIN_EMAILS", "thanhkhale911@gmail.com").split(",")
+    if e.strip()
+}
+
 # Optional Redis URL for rate limiting / shared cache
 REDIS_URL = os.environ.get("REDIS_URL", "").strip()
 

@@ -15,7 +15,7 @@ from pwdlib import PasswordHash
 from pwdlib.hashers.argon2 import Argon2Hasher
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.config import COOKIE_NAME, COOKIE_SECURE, JWT_LIFETIME_SECONDS, JWT_SECRET
+from backend.config import ADMIN_EMAILS, COOKIE_NAME, COOKIE_SECURE, JWT_LIFETIME_SECONDS, JWT_SECRET
 from backend.db import get_async_session
 from backend.models import User
 
@@ -33,6 +33,8 @@ class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):
     verification_token_secret = JWT_SECRET
 
     async def on_after_register(self, user: User, request: Optional[Request] = None):
+        if user.email.lower() in ADMIN_EMAILS:
+            await self.user_db.update(user, {"plan_tier": "admin", "is_superuser": True})
         return None
 
 
