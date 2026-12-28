@@ -26,11 +26,12 @@ from backend.auth import (
 from backend.config import CORS_ORIGIN_REGEX, DATABASE_URL, REDIS_URL
 from backend.db import Base, async_session_maker, engine, get_async_session
 from backend.models import User
-from backend.quota import get_usage_summary, list_plans_out, seed_default_plans
+from backend.quota import check_and_log_cloud_quota, get_usage_summary, list_plans_out, seed_default_plans
 from backend.schemas import PlanOut, UsageOut, UserCreate, UserRead, UserUpdate
 from converters import registry, ConversionResult
 from converters import google_docs as gdoc_converter
 from converters import pdf_splitter
+from converters import pdf_tools
 from converters import pdf_unlocker
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -129,11 +130,20 @@ batch_store = {}
 
 @app.get("/")
 async def get_index():
-    """Trả về giao diện trang chủ."""
-    if os.getenv("VERTA_NEW_UI", "0") == "1":
+    """Trả về giao diện trang chủ (mặc định Obsidian Studio v2 nếu đã build)."""
+    if os.getenv("VERTA_NEW_UI", "1") != "0":
         new_index = WEB_DIST_DIR / "index.html"
         if new_index.exists():
             return FileResponse(str(new_index))
+    index_path = TEMPLATES_DIR / "index.html"
+    if not index_path.exists():
+        raise HTTPException(status_code=404, detail="Không tìm thấy index.html")
+    return FileResponse(str(index_path))
+
+
+@app.get("/classic")
+async def get_classic_index():
+    """Trả về giao diện bản cổ điển."""
     index_path = TEMPLATES_DIR / "index.html"
     if not index_path.exists():
         raise HTTPException(status_code=404, detail="Không tìm thấy index.html")
@@ -195,9 +205,12 @@ def _process_single_file(
 
 @app.post("/api/convert")
 async def convert_files(
+    request: Request,
     files: List[UploadFile] = File(...),
     mode: str = Form("auto"),
     dpi: int = Form(150),
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
 ):
     """
     Xử lý chuyển đổi hàng loạt file được upload lên.
@@ -205,6 +218,16 @@ async def convert_files(
     """
     if not files:
         raise HTTPException(status_code=400, detail="Không có file nào được tải lên.")
+
+    total_bytes = sum(getattr(f, "size", 0) or 0 for f in files)
+    await check_and_log_cloud_quota(
+        session,
+        user,
+        request,
+        tool_id=mode or "auto",
+        file_count=len(files),
+        total_bytes=total_bytes,
+    )
 
     batch_id = uuid.uuid4().hex[:10]
     results = []
@@ -328,12 +351,25 @@ async def get_gdoc_info(req: GDocInfoRequest):
 
 
 @app.post("/api/convert-gdoc")
-async def convert_gdoc(req: GDocConvertRequest):
+async def convert_gdoc(
+    request: Request,
+    req: GDocConvertRequest,
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
+):
     """
     Chuyển đổi Google Docs:
     - Nếu có chỉ định tab hoặc tab_mode='single': chỉ chuyển tab đó.
     - Nếu link tổng hoặc tab_mode='all': chuyển toàn bộ các tab vào từng thư mục riêng.
     """
+    await check_and_log_cloud_quota(
+        session,
+        user,
+        request,
+        tool_id="gdocs",
+        file_count=1,
+        total_bytes=0,
+    )
     batch_id = uuid.uuid4().hex[:10]
 
     conv_result = await run_in_threadpool(
@@ -456,10 +492,13 @@ async def get_pdf_info_endpoint(file: UploadFile = File(...)):
 
 @app.post("/api/pdf/split")
 async def split_pdf_endpoint(
+    request: Request,
     file: UploadFile = File(...),
     range_text: str = Form("3-15\n16-29\n30-43"),
     split_mode: str = Form("ranges"),
     fixed_count: int = Form(10),
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
 ):
     """
     Xử lý cắt file PDF thành nhiều phần theo khoảng trang hoặc chế độ đã chọn.
@@ -467,6 +506,15 @@ async def split_pdf_endpoint(
     """
     if not file:
         raise HTTPException(status_code=400, detail="Không có file PDF nào được tải lên.")
+
+    await check_and_log_cloud_quota(
+        session,
+        user,
+        request,
+        tool_id="pdf_split",
+        file_count=1,
+        total_bytes=getattr(file, "size", 0) or 0,
+    )
 
     original_filename = file.filename or "document.pdf"
     safe_stem = Path(original_filename).stem
@@ -536,14 +584,27 @@ async def split_pdf_endpoint(
 
 @app.post("/api/pdf/unlock")
 async def unlock_pdf_endpoint(
+    request: Request,
     files: List[UploadFile] = File(...),
     password: str = Form(""),
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
 ):
     """
     Loại bỏ mật khẩu bảo vệ cho một hoặc nhiều file PDF khi đã biết mật khẩu.
     """
     if not files:
         raise HTTPException(status_code=400, detail="Không có file PDF nào được tải lên.")
+
+    total_bytes = sum(getattr(f, "size", 0) or 0 for f in files)
+    await check_and_log_cloud_quota(
+        session,
+        user,
+        request,
+        tool_id="pdf_unlock",
+        file_count=len(files),
+        total_bytes=total_bytes,
+    )
 
     batch_id = uuid.uuid4().hex[:10]
     results = []
@@ -633,6 +694,215 @@ async def unlock_pdf_endpoint(
         "has_outputs": len(batch_all_output_files) > 0,
         "results": results,
     }
+
+
+@app.post("/api/pdf/merge")
+async def merge_pdf_endpoint(
+    request: Request,
+    files: List[UploadFile] = File(...),
+    output_name: str = Form("merged.pdf"),
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Gộp nhiều file PDF thành một file PDF duy nhất."""
+    if not files or len(files) < 2:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Cần ít nhất 2 tệp PDF để gộp."})
+
+    total_bytes = sum(getattr(f, "size", 0) or 0 for f in files)
+    await check_and_log_cloud_quota(
+        session,
+        user,
+        request,
+        tool_id="pdf_merge",
+        file_count=len(files),
+        total_bytes=total_bytes,
+    )
+
+    batch_id = uuid.uuid4().hex[:10]
+    temp_paths: List[Path] = []
+    try:
+        for idx, upload_file in enumerate(files):
+            suffix = Path(upload_file.filename or "doc.pdf").suffix.lower() or ".pdf"
+            temp_path = UPLOADS_DIR / f"merge_{batch_id}_{idx}{suffix}"
+            with open(temp_path, "wb") as buffer:
+                shutil.copyfileobj(upload_file.file, buffer, length=1024 * 1024)
+            temp_paths.append(temp_path)
+
+        res: ConversionResult = await run_in_threadpool(
+            pdf_tools.merge_pdfs,
+            input_paths=temp_paths,
+            output_dir=OUTPUT_DIR,
+            output_name=output_name,
+            batch_prefix=batch_id,
+        )
+        if not res.success:
+            return JSONResponse(status_code=400, content={"success": False, "error": res.error})
+        return {"success": True, "batch_id": batch_id, "message": res.message, **res.extra_data}
+    finally:
+        for p in temp_paths:
+            if p.exists():
+                try:
+                    p.unlink()
+                except Exception:
+                    pass
+
+
+@app.post("/api/pdf/compress")
+async def compress_pdf_endpoint(
+    request: Request,
+    file: UploadFile = File(...),
+    level: str = Form("balanced"),
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Nén tối ưu dung lượng file PDF."""
+    if not file:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Chưa có tệp PDF nào."})
+
+    await check_and_log_cloud_quota(
+        session,
+        user,
+        request,
+        tool_id="pdf_compress",
+        file_count=1,
+        total_bytes=getattr(file, "size", 0) or 0,
+    )
+
+    batch_id = uuid.uuid4().hex[:10]
+    original_name = file.filename or "document.pdf"
+    temp_path = UPLOADS_DIR / f"compress_{batch_id}.pdf"
+    try:
+        with open(temp_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer, length=1024 * 1024)
+
+        res: ConversionResult = await run_in_threadpool(
+            pdf_tools.compress_pdf,
+            input_path=temp_path,
+            output_dir=OUTPUT_DIR,
+            level=level,
+            original_filename=original_name,
+            batch_prefix=batch_id,
+        )
+        if not res.success:
+            return JSONResponse(status_code=400, content={"success": False, "error": res.error})
+        return {"success": True, "batch_id": batch_id, "message": res.message, **res.extra_data}
+    finally:
+        if temp_path.exists():
+            try:
+                temp_path.unlink()
+            except Exception:
+                pass
+
+
+@app.post("/api/pdf/to-images")
+async def pdf_to_images_endpoint(
+    request: Request,
+    file: UploadFile = File(...),
+    image_format: str = Form("png"),
+    dpi: int = Form(150),
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Chuyển đổi từng trang PDF thành ảnh PNG/JPEG."""
+    if not file:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Chưa có tệp PDF nào."})
+
+    await check_and_log_cloud_quota(
+        session,
+        user,
+        request,
+        tool_id="pdf_to_images",
+        file_count=1,
+        total_bytes=getattr(file, "size", 0) or 0,
+    )
+
+    batch_id = uuid.uuid4().hex[:10]
+    original_name = file.filename or "document.pdf"
+    temp_path = UPLOADS_DIR / f"pdf2img_{batch_id}.pdf"
+    try:
+        with open(temp_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer, length=1024 * 1024)
+
+        res: ConversionResult = await run_in_threadpool(
+            pdf_tools.pdf_to_images,
+            input_path=temp_path,
+            output_dir=OUTPUT_DIR,
+            image_format=image_format,
+            dpi=dpi,
+            original_filename=original_name,
+            batch_prefix=batch_id,
+        )
+        if not res.success:
+            return JSONResponse(status_code=400, content={"success": False, "error": res.error})
+
+        items = res.extra_data.get("items", [])
+        batch_store[batch_id] = [
+            (OUTPUT_DIR / item["relative_path"], item["filename"]) for item in items
+        ]
+        return {
+            "success": True,
+            "batch_id": batch_id,
+            "message": res.message,
+            "has_outputs": len(items) > 0,
+            **res.extra_data,
+        }
+    finally:
+        if temp_path.exists():
+            try:
+                temp_path.unlink()
+            except Exception:
+                pass
+
+
+@app.post("/api/images/to-pdf")
+async def images_to_pdf_endpoint(
+    request: Request,
+    files: List[UploadFile] = File(...),
+    output_name: str = Form("images.pdf"),
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Chuyển đổi nhiều ảnh thành một file PDF."""
+    if not files:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Chưa có tệp ảnh nào."})
+
+    total_bytes = sum(getattr(f, "size", 0) or 0 for f in files)
+    await check_and_log_cloud_quota(
+        session,
+        user,
+        request,
+        tool_id="images_to_pdf",
+        file_count=len(files),
+        total_bytes=total_bytes,
+    )
+
+    batch_id = uuid.uuid4().hex[:10]
+    temp_paths: List[Path] = []
+    try:
+        for idx, upload_file in enumerate(files):
+            suffix = Path(upload_file.filename or "img.png").suffix.lower() or ".png"
+            temp_path = UPLOADS_DIR / f"img2pdf_{batch_id}_{idx}{suffix}"
+            with open(temp_path, "wb") as buffer:
+                shutil.copyfileobj(upload_file.file, buffer, length=1024 * 1024)
+            temp_paths.append(temp_path)
+
+        res: ConversionResult = await run_in_threadpool(
+            pdf_tools.images_to_pdf,
+            input_paths=temp_paths,
+            output_dir=OUTPUT_DIR,
+            output_name=output_name,
+            batch_prefix=batch_id,
+        )
+        if not res.success:
+            return JSONResponse(status_code=400, content={"success": False, "error": res.error})
+        return {"success": True, "batch_id": batch_id, "message": res.message, **res.extra_data}
+    finally:
+        for p in temp_paths:
+            if p.exists():
+                try:
+                    p.unlink()
+                except Exception:
+                    pass
 
 
 @app.get("/api/download/{filepath:path}")

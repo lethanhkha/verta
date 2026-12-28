@@ -1,5 +1,6 @@
 import {
   FileImage,
+  FileStack,
   FileText,
   FileType2,
   Globe,
@@ -20,6 +21,7 @@ export type WorkspaceToolId =
   | 'word-png'
   | 'gdocs'
   | 'pdf-split'
+  | 'pdf-toolkit'
   | 'pdf-unlock'
   | 'txt-word';
 
@@ -37,6 +39,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'word-png', label: 'Word → PNG', icon: FileText },
   { id: 'gdocs', label: 'Google Docs', icon: Globe },
   { id: 'pdf-split', label: 'Tách PDF', icon: Layers, badge: '1GB', badgeTone: 'amber' },
+  { id: 'pdf-toolkit', label: 'Gộp / Nén / Ảnh PDF', icon: FileStack },
   { id: 'pdf-unlock', label: 'Mở khóa PDF', icon: Lock },
   { id: 'txt-word', label: 'TXT → Word', icon: FileType2 },
 ];

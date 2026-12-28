@@ -12,6 +12,7 @@ import { AuthModal } from './components/AuthModal';
 import { GDocPanel } from './components/GDocPanel';
 import { ImageStudioPanel } from './components/ImageStudioPanel';
 import { PdfSplitPanel } from './components/PdfSplitPanel';
+import { PdfToolkitPanel } from './components/PdfToolkitPanel';
 import { PdfUnlockPanel } from './components/PdfUnlockPanel';
 import { SidebarRail, type WorkspaceToolId } from './components/SidebarRail';
 import { SmartConvertPanel } from './components/SmartConvertPanel';
@@ -131,7 +132,7 @@ export default function App() {
           </div>
 
           <a
-            href="/"
+            href="/classic"
             className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium text-[#CBD5E1] bg-white/[0.04] border border-white/[0.08] hover:bg-white/[0.08] hover:text-[#F8FAFC] transition-colors whitespace-nowrap"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
@@ -164,6 +165,13 @@ export default function App() {
 
           {activeTool === 'pdf-split' && (
             <PdfSplitPanel
+              onCloudCompleted={() => void refreshUsage()}
+              onNotify={showToast}
+            />
+          )}
+
+          {activeTool === 'pdf-toolkit' && (
+            <PdfToolkitPanel
               onCloudCompleted={() => void refreshUsage()}
               onNotify={showToast}
             />

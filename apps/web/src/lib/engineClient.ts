@@ -179,6 +179,41 @@ export interface PdfUnlockResponse {
   results: PdfUnlockResult[];
 }
 
+export interface PdfSingleOutputResponse {
+  success: boolean;
+  batch_id?: string;
+  message?: string;
+  error?: string;
+  filename?: string;
+  relative_path?: string;
+  size_bytes?: number;
+  original_size?: number;
+  output_size?: number;
+  saved_percent?: number;
+  page_count?: number;
+  source_count?: number;
+  download_url?: string;
+}
+
+export interface PdfToImagesItem {
+  filename: string;
+  relative_path: string;
+  size_bytes: number;
+  is_image: boolean;
+  download_url: string;
+  preview_url: string;
+}
+
+export interface PdfToImagesResponse {
+  success: boolean;
+  batch_id?: string;
+  message?: string;
+  error?: string;
+  page_count?: number;
+  has_outputs?: boolean;
+  items?: PdfToImagesItem[];
+}
+
 declare global {
   interface Window {
     __TAURI_INTERNALS__?: unknown;
@@ -468,4 +503,82 @@ export async function openOutputFolder(): Promise<{ success: boolean; message: s
     throw new Error('Không thể mở thư mục output.');
   }
   return (await res.json()) as { success: boolean; message: string };
+}
+
+export async function mergePdfs(
+  files: File[],
+  outputName = 'merged.pdf',
+): Promise<PdfSingleOutputResponse> {
+  const form = new FormData();
+  files.forEach((f) => form.append('files', f));
+  form.append('output_name', outputName);
+
+  const res = await fetch('/api/pdf/merge', {
+    method: 'POST',
+    credentials: 'include',
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Gộp PDF thất bại.'));
+  }
+  return (await res.json()) as PdfSingleOutputResponse;
+}
+
+export async function compressPdf(
+  file: File,
+  level: 'light' | 'balanced' | 'strong',
+): Promise<PdfSingleOutputResponse> {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('level', level);
+
+  const res = await fetch('/api/pdf/compress', {
+    method: 'POST',
+    credentials: 'include',
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Nén PDF thất bại.'));
+  }
+  return (await res.json()) as PdfSingleOutputResponse;
+}
+
+export async function pdfToImages(
+  file: File,
+  imageFormat: 'png' | 'jpeg',
+  dpi: number,
+): Promise<PdfToImagesResponse> {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('image_format', imageFormat);
+  form.append('dpi', String(dpi));
+
+  const res = await fetch('/api/pdf/to-images', {
+    method: 'POST',
+    credentials: 'include',
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Xuất ảnh từ PDF thất bại.'));
+  }
+  return (await res.json()) as PdfToImagesResponse;
+}
+
+export async function imagesToPdf(
+  files: File[],
+  outputName = 'images.pdf',
+): Promise<PdfSingleOutputResponse> {
+  const form = new FormData();
+  files.forEach((f) => form.append('files', f));
+  form.append('output_name', outputName);
+
+  const res = await fetch('/api/images/to-pdf', {
+    method: 'POST',
+    credentials: 'include',
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Tạo PDF từ ảnh thất bại.'));
+  }
+  return (await res.json()) as PdfSingleOutputResponse;
 }
