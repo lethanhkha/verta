@@ -1,28 +1,56 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   ArrowLeft,
+  CheckCircle2,
   Cloud,
   Cpu,
-  FileImage,
-  FileText,
-  Layers,
-  Lock,
-  ShieldCheck,
+  Menu,
   Sparkles,
+  X,
 } from 'lucide-react';
-import { detectRuntime, fetchUsage, type RuntimeStatus, type UsageInfo } from './lib/engineClient';
-
-const NAV_ITEMS = [
-  { id: 'auto', label: 'Tự động nhận diện', icon: Sparkles, active: true },
-  { id: 'image', label: 'Image Studio', icon: FileImage, active: false },
-  { id: 'word', label: 'Word → PNG', icon: FileText, active: false },
-  { id: 'pdf', label: 'Tách / Nén PDF', icon: Layers, active: false },
-  { id: 'unlock', label: 'Mở khóa PDF', icon: Lock, active: false },
-];
+import { AuthModal } from './components/AuthModal';
+import { GDocPanel } from './components/GDocPanel';
+import { ImageStudioPanel } from './components/ImageStudioPanel';
+import { PdfSplitPanel } from './components/PdfSplitPanel';
+import { PdfUnlockPanel } from './components/PdfUnlockPanel';
+import { SidebarRail, type WorkspaceToolId } from './components/SidebarRail';
+import { SmartConvertPanel } from './components/SmartConvertPanel';
+import {
+  detectRuntime,
+  fetchPlans,
+  fetchUsage,
+  logoutCookie,
+  type PlanInfo,
+  type RuntimeStatus,
+  type UsageInfo,
+} from './lib/engineClient';
 
 export default function App() {
+  const [activeTool, setActiveTool] = useState<WorkspaceToolId>('auto');
+  const [gdocPrefillUrl, setGdocPrefillUrl] = useState('');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [proOpen, setProOpen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
   const [runtime, setRuntime] = useState<RuntimeStatus | null>(null);
   const [usage, setUsage] = useState<UsageInfo | null>(null);
+  const [plans, setPlans] = useState<PlanInfo[]>([]);
+
+  const showToast = useCallback((message: string) => {
+    setToast(message);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 3500);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  const refreshUsage = useCallback(async () => {
+    const info = await fetchUsage();
+    if (info) setUsage(info);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -32,152 +60,209 @@ export default function App() {
     void fetchUsage().then((info) => {
       if (active) setUsage(info);
     });
+    void fetchPlans().then((list) => {
+      if (active) setPlans(list);
+    });
     return () => {
       active = false;
     };
   }, []);
 
   const isLocal = runtime?.mode === 'tauri-native' || runtime?.mode === 'local-agent';
-  const quotaPercent =
-    usage && usage.daily_limit > 0
-      ? Math.min(100, Math.round((usage.daily_used / usage.daily_limit) * 100))
-      : 0;
+  const proPlan = plans.find((p) => p.code === 'pro');
+
+  const handleLogout = async () => {
+    try {
+      await logoutCookie();
+      await refreshUsage();
+      showToast('Đã đăng xuất về chế độ Khách.');
+    } catch {
+      showToast('Không thể đăng xuất lúc này.');
+    }
+  };
+
+  const handleJumpToGDoc = (url: string) => {
+    setGdocPrefillUrl(url);
+    setActiveTool('gdocs');
+  };
 
   return (
     <div className="min-h-screen bg-[#0B0D12] text-[#F8FAFC] flex">
-      {/* Sidebar Rail */}
-      <aside className="hidden md:flex w-64 shrink-0 flex-col justify-between studio-glass border-y-0 border-l-0 p-4">
-        <div className="space-y-6">
-          <div className="flex items-center gap-2.5 px-2">
-            <div className="h-8 w-8 rounded-lg bg-[#8B5CF6] flex items-center justify-center font-bold text-white shadow-[0_0_20px_rgba(139,92,246,0.35)]">
-              V
-            </div>
-            <div>
-              <div className="font-semibold tracking-tight text-[#F8FAFC] leading-none">Verta</div>
-              <div className="text-[11px] text-[#94A3B8] mt-1">Obsidian Studio v2</div>
-            </div>
-          </div>
+      <SidebarRail
+        activeTool={activeTool}
+        onSelectTool={setActiveTool}
+        usage={usage}
+        isOpen={mobileNavOpen}
+        onClose={() => setMobileNavOpen(false)}
+        onOpenAuth={() => setAuthOpen(true)}
+        onLogout={handleLogout}
+        onOpenProInfo={() => setProOpen(true)}
+      />
 
-          <nav className="space-y-1">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
-                    item.active
-                      ? 'bg-[#8B5CF6]/15 text-[#F8FAFC] border border-[#8B5CF6]/30'
-                      : 'text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-white/5 border border-transparent'
-                  }`}
-                >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </nav>
-        </div>
+      <main className="flex-1 flex flex-col min-w-0">
+        {/* Top Engine Bar */}
+        <header className="sticky top-0 z-30 flex items-center justify-between gap-3 px-4 md:px-6 py-3.5 bg-[#0B0D12]/85 backdrop-blur-md border-b border-white/[0.06]">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(true)}
+              aria-label="Mở menu công cụ"
+              className="md:hidden p-2 rounded-lg text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-white/[0.06] transition-colors"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
 
-        {/* Account & Quota Widget */}
-        <div className="rounded-2xl bg-[#0F1219]/90 border border-white/10 p-3.5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <div className="text-sm font-medium truncate">
-                {usage?.display_name ?? 'Khách'}
-              </div>
-              <div className="text-[11px] text-[#94A3B8]">
-                {usage?.authenticated ? 'Đã đăng nhập' : 'Chế độ miễn phí'}
-              </div>
-            </div>
-            <span className="px-2 py-0.5 rounded-full text-[11px] font-medium uppercase tracking-[0.02em] bg-[#8B5CF6]/20 text-[#C4B5FD] border border-[#8B5CF6]/30">
-              {usage?.plan_tier ?? 'free'}
-            </span>
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[11px] text-[#94A3B8]">
-              <span>Cloud hôm nay</span>
-              <span className="tabular-nums text-[#F8FAFC]">
-                {usage ? `${usage.daily_used}/${usage.daily_limit}` : '—/20'}
-              </span>
-            </div>
-            <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
-              <div
-                className="h-full rounded-full bg-[#8B5CF6] transition-all duration-300"
-                style={{ width: `${quotaPercent}%` }}
-              />
-            </div>
-            <div className="flex items-center gap-1.5 text-[11px] text-[#10B981]">
-              <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-              <span>Local / WASM không giới hạn</span>
-            </div>
-          </div>
-
-          <div className="pt-1 flex items-center justify-between gap-2">
-            <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#F59E0B]/10 text-[#FCD34D] border border-[#F59E0B]/20">
-              Gói Pro • Sắp ra mắt
-            </span>
-          </div>
-        </div>
-      </aside>
-
-      {/* Main Workspace Canvas */}
-      <main className="flex-1 flex flex-col min-w-0 p-6 gap-6">
-        <header className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
             <span
-              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border ${
+              className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium border whitespace-nowrap ${
                 isLocal
                   ? 'bg-[#10B981]/10 text-[#6EE7B7] border-[#10B981]/30'
-                  : 'bg-[#F59E0B]/10 text-[#FCD34D] border-[#F59E0B]/30'
+                  : 'bg-[#F59E0B]/10 text-[#FCD34D] border-[#F59E0B]/25'
               }`}
             >
               {isLocal ? <Cpu className="h-3.5 w-3.5" /> : <Cloud className="h-3.5 w-3.5" />}
               <span>{runtime?.label ?? 'Đang kiểm tra engine…'}</span>
             </span>
+
             {usage && (
-              <span className="text-xs text-[#94A3B8] tabular-nums">
-                Tối đa {usage.max_file_mb} MB / file trên Cloud
+              <span className="hidden sm:inline text-xs text-[#94A3B8] tabular-nums truncate">
+                Giới hạn Cloud: {usage.max_file_mb} MB / tệp
               </span>
             )}
           </div>
 
           <a
             href="/"
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium text-[#F8FAFC] bg-white/[0.04] border border-white/[0.08] hover:bg-white/[0.08] transition-colors"
+            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium text-[#CBD5E1] bg-white/[0.04] border border-white/[0.08] hover:bg-white/[0.08] hover:text-[#F8FAFC] transition-colors whitespace-nowrap"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            <span>Quay lại bản cổ điển</span>
+            <span className="hidden sm:inline">Quay lại bản cổ điển</span>
+            <span className="sm:hidden">Bản cũ</span>
           </a>
         </header>
 
-        <section className="flex-1 flex items-center justify-center">
-          <div className="w-full max-w-2xl studio-glass rounded-2xl p-8 text-center space-y-4">
-            <div className="mx-auto h-12 w-12 rounded-2xl bg-[#8B5CF6]/15 border border-[#8B5CF6]/30 flex items-center justify-center text-[#A78BFA]">
-              <Sparkles className="h-6 w-6" />
-            </div>
-            <h1 className="text-2xl font-semibold tracking-tight" style={{ fontFamily: 'var(--font-display)' }}>
-              Verta Obsidian Studio — Monorepo v2
-            </h1>
-            <p className="text-sm text-[#94A3B8] leading-relaxed max-w-lg mx-auto">
-              Khung nền React + Vite + Tailwind v4 đã kết nối trực tiếp với Backend FastAPI và sẵn sàng gắn
-              Rust Image Core (WASM / Tauri v2 Desktop) ở Bước 4.
-            </p>
-            <div className="flex flex-wrap items-center justify-center gap-2 pt-2 text-[11px] font-medium uppercase tracking-[0.02em]">
-              <span className="px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-[#94A3B8]">
-                Engine: {runtime?.mode ?? 'detecting'}
-              </span>
-              <span className="px-2.5 py-1 rounded-full bg-[#10B981]/10 border border-[#10B981]/25 text-[#6EE7B7]">
-                API: {runtime?.health?.status ?? 'pending'}
-              </span>
-              <span className="px-2.5 py-1 rounded-full bg-[#8B5CF6]/15 border border-[#8B5CF6]/30 text-[#C4B5FD] tabular-nums">
-                Quota: {usage ? `${usage.daily_used}/${usage.daily_limit}` : '—'}
-              </span>
-            </div>
-          </div>
-        </section>
+        {/* Workspace Canvas */}
+        <div className="flex-1 w-full max-w-5xl mx-auto p-4 md:p-6">
+          {(activeTool === 'auto' || activeTool === 'word-png' || activeTool === 'txt-word') && (
+            <SmartConvertPanel
+              mode={activeTool}
+              isLocal={isLocal}
+              onJumpToGDoc={handleJumpToGDoc}
+              onCloudCompleted={() => void refreshUsage()}
+              onNotify={showToast}
+            />
+          )}
+
+          {activeTool === 'image-studio' && <ImageStudioPanel />}
+
+          {activeTool === 'gdocs' && (
+            <GDocPanel
+              initialUrl={gdocPrefillUrl}
+              onCloudCompleted={() => void refreshUsage()}
+              onNotify={showToast}
+            />
+          )}
+
+          {activeTool === 'pdf-split' && (
+            <PdfSplitPanel
+              onCloudCompleted={() => void refreshUsage()}
+              onNotify={showToast}
+            />
+          )}
+
+          {activeTool === 'pdf-unlock' && (
+            <PdfUnlockPanel
+              onCloudCompleted={() => void refreshUsage()}
+              onNotify={showToast}
+            />
+          )}
+        </div>
       </main>
+
+      <AuthModal
+        isOpen={authOpen}
+        onClose={() => setAuthOpen(false)}
+        onSuccess={(msg) => {
+          void refreshUsage();
+          showToast(msg);
+        }}
+      />
+
+      {/* Pro Roadmap Modal (read-only, no payment flow yet) */}
+      {proOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <button
+            type="button"
+            aria-label="Đóng thông tin gói Pro"
+            onClick={() => setProOpen(false)}
+            className="fixed inset-0 bg-[#0B0D12]/80 backdrop-blur-md"
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="relative z-10 w-full max-w-md rounded-2xl bg-[#141821]/95 backdrop-blur-xl border border-white/[0.10] p-6 space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="h-9 w-9 rounded-xl bg-[#F59E0B]/15 border border-[#F59E0B]/30 flex items-center justify-center text-[#FCD34D]">
+                  <Sparkles className="h-4 w-4" />
+                </div>
+                <div>
+                  <h2
+                    className="text-base font-semibold text-[#F8FAFC]"
+                    style={{ fontFamily: 'var(--font-display)' }}
+                  >
+                    Gói Pro • Sắp ra mắt
+                  </h2>
+                  <p className="text-xs text-[#94A3B8]">Chưa mở nâng cấp & thanh toán</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setProOpen(false)}
+                aria-label="Đóng"
+                className="p-1.5 rounded-lg text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-white/[0.06]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-[#CBD5E1] leading-relaxed">
+              Trong giai đoạn hiện tại, mọi tính năng Local / WASM đều miễn phí không giới hạn, và gói Free hỗ
+              trợ đầy đủ không cần đăng nhập.
+            </p>
+
+            {proPlan && proPlan.features.length > 0 && (
+              <ul className="space-y-2 pt-1">
+                {proPlan.features.map((feat) => (
+                  <li key={feat} className="flex items-start gap-2 text-xs text-[#E2E8F0]">
+                    <CheckCircle2 className="h-3.5 w-3.5 text-[#F59E0B] mt-0.5 shrink-0" />
+                    <span>{feat}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setProOpen(false)}
+              className="w-full rounded-lg bg-white/[0.06] hover:bg-white/[0.10] border border-white/[0.10] px-4 py-2 text-xs font-medium text-[#F8FAFC] transition-colors"
+            >
+              Đã hiểu
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Toast Notification */}
+      {toast && (
+        <div
+          role="status"
+          className="fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-xl bg-[#1A1F2B] border border-white/[0.12] px-4 py-2.5 text-xs font-medium text-[#F8FAFC] shadow-lg"
+        >
+          <CheckCircle2 className="h-4 w-4 text-[#10B981] shrink-0" />
+          <span>{toast}</span>
+        </div>
+      )}
     </div>
   );
 }

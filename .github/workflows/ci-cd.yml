@@ -140,9 +140,9 @@ jobs:
             PREV_IMAGE_ID=$(docker images -q "${IMAGE}:latest" || true)
 
             docker compose pull file-converter
-            docker compose run -T --rm --no-deps file-converter alembic upgrade head
+            docker compose run -T --rm --no-deps file-converter alembic upgrade head < /dev/null
 
-            if ! docker rollout file-converter; then
+            if ! docker rollout file-converter < /dev/null; then
               echo "::error::Rollout failed! Attempting rollback..."
               if [ -n "$PREV_IMAGE_ID" ]; then
                 docker tag "$PREV_IMAGE_ID" "${IMAGE}:latest"

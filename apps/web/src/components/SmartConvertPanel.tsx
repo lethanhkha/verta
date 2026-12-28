@@ -1,0 +1,372 @@
+import { useRef, useState, type DragEvent, type FormEvent } from 'react';
+import {
+  AlertCircle,
+  ArrowRight,
+  CheckCircle2,
+  Download,
+  ExternalLink,
+  FolderOpen,
+  Globe,
+  Loader2,
+  Upload,
+  X,
+} from 'lucide-react';
+import {
+  convertFiles,
+  formatBytes,
+  openOutputFolder,
+  type ConvertBatchResponse,
+} from '../lib/engineClient';
+
+interface SmartConvertPanelProps {
+  mode: 'auto' | 'word-png' | 'txt-word';
+  isLocal: boolean;
+  onJumpToGDoc: (url: string) => void;
+  onCloudCompleted: () => void;
+  onNotify: (message: string) => void;
+}
+
+const MODE_COPY = {
+  auto: {
+    title: 'Tự động nhận diện',
+    subtitle: 'Kéo thả ảnh WebP, tài liệu Word (.doc/.docx), hoặc file văn bản TXT. Hệ thống tự chọn bộ chuyển đổi phù hợp.',
+    accept: '.webp,.doc,.docx,.txt,.pdf',
+    hint: 'Hỗ trợ .webp, .doc, .docx, .txt, .pdf',
+    apiMode: 'auto',
+    showDpi: true,
+  },
+  'word-png': {
+    title: 'Word → PNG sắc nét',
+    subtitle: 'Chuyển đổi từng trang tài liệu .doc/.docx thành ảnh PNG độ phân giải cao, giữ nguyên bố cục và font tiếng Việt.',
+    accept: '.doc,.docx',
+    hint: 'Chỉ nhận file .doc, .docx',
+    apiMode: 'word_to_png',
+    showDpi: true,
+  },
+  'txt-word': {
+    title: 'TXT → Word chuẩn tiếng Việt',
+    subtitle: 'Tự động nhận diện bảng mã tiếng Việt (UTF-8, Windows-1258, TCVN3) và xuất file .docx sạch đẹp.',
+    accept: '.txt',
+    hint: 'Chỉ nhận file .txt',
+    apiMode: 'txt_to_word',
+    showDpi: false,
+  },
+} as const;
+
+export function SmartConvertPanel({
+  mode,
+  isLocal,
+  onJumpToGDoc,
+  onCloudCompleted,
+  onNotify,
+}: SmartConvertPanelProps) {
+  const copy = MODE_COPY[mode];
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const [dpi, setDpi] = useState<number>(150);
+  const [dragging, setDragging] = useState(false);
+  const [processing, setProcessing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [batch, setBatch] = useState<ConvertBatchResponse | null>(null);
+  const [quickGdocUrl, setQuickGdocUrl] = useState('');
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+
+  const runConversion = async (files: FileList | File[]) => {
+    const list = Array.from(files);
+    if (list.length === 0) return;
+
+    setError(null);
+    setProcessing(true);
+    try {
+      const res = await convertFiles(list, copy.apiMode, dpi);
+      setBatch(res);
+      onCloudCompleted();
+      if (res.success_count > 0) {
+        onNotify(`Đã chuyển đổi xong ${res.success_count}/${res.total} file.`);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Chuyển đổi thất bại.');
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragging(false);
+    if (e.dataTransfer.files?.length) {
+      void runConversion(e.dataTransfer.files);
+    }
+  };
+
+  const handleQuickGdoc = (e: FormEvent) => {
+    e.preventDefault();
+    if (!quickGdocUrl.trim()) return;
+    onJumpToGDoc(quickGdocUrl.trim());
+    setQuickGdocUrl('');
+  };
+
+  const handleOpenFolder = async () => {
+    try {
+      const res = await openOutputFolder();
+      onNotify(res.message || 'Đã mở thư mục output.');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Không thể mở thư mục output.');
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="space-y-1">
+          <h1
+            className="text-xl md:text-2xl font-semibold tracking-[-0.02em] text-[#F8FAFC]"
+            style={{ fontFamily: 'var(--font-display)' }}
+          >
+            {copy.title}
+          </h1>
+          <p className="text-sm text-[#94A3B8] max-w-2xl">{copy.subtitle}</p>
+        </div>
+
+        {copy.showDpi && (
+          <div className="flex items-center gap-1 p-1 rounded-xl bg-[#141821] border border-white/[0.08]">
+            {[150, 200, 300].map((val) => (
+              <button
+                key={val}
+                type="button"
+                onClick={() => setDpi(val)}
+                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium tabular-nums transition-colors ${
+                  dpi === val
+                    ? 'bg-[#8B5CF6] text-white'
+                    : 'text-[#94A3B8] hover:text-[#F8FAFC]'
+                }`}
+              >
+                {val} DPI
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Smart Dropzone */}
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={handleDrop}
+        className={`rounded-2xl studio-glass p-6 md:p-10 transition-colors ${
+          dragging ? 'border-[#8B5CF6] bg-[#8B5CF6]/10' : 'border-dashed border-white/[0.14]'
+        }`}
+      >
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          accept={copy.accept}
+          onChange={(e) => {
+            if (e.target.files) void runConversion(e.target.files);
+            e.target.value = '';
+          }}
+          className="hidden"
+        />
+
+        <div className="flex flex-col items-center text-center gap-4">
+          <div className="h-12 w-12 rounded-2xl bg-[#8B5CF6]/15 border border-[#8B5CF6]/30 flex items-center justify-center text-[#C4B5FD]">
+            {processing ? <Loader2 className="h-6 w-6 animate-spin" /> : <Upload className="h-6 w-6" />}
+          </div>
+          <div className="space-y-1">
+            <p className="text-sm font-medium text-[#F8FAFC]">
+              {processing ? 'Đang xử lý tệp của bạn…' : 'Kéo và thả nhiều tệp vào đây'}
+            </p>
+            <p className="text-xs text-[#94A3B8]">{copy.hint}</p>
+          </div>
+          <button
+            type="button"
+            disabled={processing}
+            onClick={() => fileInputRef.current?.click()}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium bg-[#8B5CF6] hover:bg-[#7C3AED] disabled:opacity-60 text-white transition-colors"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            <span>Chọn tệp từ máy</span>
+          </button>
+        </div>
+
+        {mode === 'auto' && (
+          <form
+            onSubmit={handleQuickGdoc}
+            className="mt-8 pt-6 border-t border-white/[0.08] flex flex-col sm:flex-row gap-2.5 max-w-2xl mx-auto"
+          >
+            <div className="relative flex-1">
+              <Globe className="h-4 w-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="url"
+                value={quickGdocUrl}
+                onChange={(e) => setQuickGdocUrl(e.target.value)}
+                placeholder="Hoặc dán link Google Docs để tách tab thành PNG…"
+                className="w-full rounded-lg bg-[#0F1219] border border-white/[0.10] pl-9 pr-3 py-2 text-xs text-[#F8FAFC] placeholder:text-[#64748B] focus:outline-none focus:border-[#8B5CF6]"
+              />
+            </div>
+            <button
+              type="submit"
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-white/[0.04] border border-white/[0.10] text-[#F8FAFC] hover:bg-white/[0.08] transition-colors shrink-0"
+            >
+              <span>Mở Google Docs</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </form>
+        )}
+      </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="rounded-xl bg-[#EF4444]/10 border border-[#EF4444]/30 px-4 py-3 text-xs text-[#FCA5A5] flex items-center gap-2"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {/* Results Queue */}
+      {batch && (
+        <div className="rounded-2xl studio-glass overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-white/[0.08]">
+            <div className="text-xs font-medium text-[#F8FAFC] tabular-nums">
+              Kết quả: {batch.success_count}/{batch.total} tệp thành công
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {isLocal && (
+                <button
+                  type="button"
+                  onClick={handleOpenFolder}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white/[0.04] border border-white/[0.08] text-[#F8FAFC] hover:bg-white/[0.08] transition-colors"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  <span>Mở thư mục</span>
+                </button>
+              )}
+              {batch.has_outputs && (
+                <a
+                  href={`/api/download-batch-zip/${batch.batch_id}`}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-[#8B5CF6] hover:bg-[#7C3AED] text-white transition-colors"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Tải tất cả .ZIP</span>
+                </a>
+              )}
+            </div>
+          </div>
+
+          <div className="divide-y divide-white/[0.06]">
+            {batch.results.map((item, idx) => (
+              <div key={`${item.original_name}-${idx}`} className="relative px-4 py-3.5 space-y-2.5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {item.success ? (
+                      <CheckCircle2 className="h-4 w-4 text-[#10B981] shrink-0" />
+                    ) : (
+                      <AlertCircle className="h-4 w-4 text-[#EF4444] shrink-0" />
+                    )}
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-[#F8FAFC] truncate">
+                        {item.original_name}
+                      </div>
+                      <div
+                        className={`text-xs mt-0.5 ${
+                          item.success ? 'text-[#94A3B8]' : 'text-[#FCA5A5]'
+                        }`}
+                      >
+                        {item.success ? item.message || `${item.output_files.length} tệp xuất` : item.error}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {item.output_files.length > 0 && (
+                  <div className="flex flex-wrap gap-2 pl-6">
+                    {item.output_files.map((out) => (
+                      <div
+                        key={out.filename}
+                        className="flex items-center gap-2 rounded-lg bg-[#0F1219] border border-white/[0.08] px-2.5 py-1.5 text-xs"
+                      >
+                        {out.is_image && out.preview_url && (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewUrl(out.preview_url)}
+                            className="h-6 w-6 rounded overflow-hidden border border-white/10 shrink-0 hover:border-[#8B5CF6]"
+                            title="Xem trước ảnh"
+                          >
+                            <img
+                              src={out.preview_url}
+                              alt={out.filename}
+                              className="h-full w-full object-cover"
+                            />
+                          </button>
+                        )}
+                        <span className="max-w-[180px] truncate text-[#E2E8F0]">{out.filename}</span>
+                        <span className="text-[#94A3B8] tabular-nums">{formatBytes(out.size_bytes)}</span>
+                        <a
+                          href={out.download_url}
+                          download
+                          aria-label={`Tải ${out.filename}`}
+                          className="p-1 rounded text-[#C4B5FD] hover:bg-[#8B5CF6]/20 transition-colors"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                        </a>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div
+                  className={`absolute bottom-0 left-0 right-0 h-[2px] ${
+                    item.success ? 'bg-[#10B981]/50' : 'bg-[#EF4444]/50'
+                  }`}
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {previewUrl && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <button
+            type="button"
+            aria-label="Đóng xem trước"
+            onClick={() => setPreviewUrl(null)}
+            className="fixed inset-0 bg-[#0B0D12]/85 backdrop-blur-md"
+          />
+          <div className="relative z-10 max-w-4xl max-h-[85vh] rounded-2xl bg-[#141821] border border-white/[0.10] p-3 flex flex-col gap-2">
+            <div className="flex items-center justify-end gap-2">
+              <a
+                href={previewUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-white/[0.06]"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                <span>Mở tab mới</span>
+              </a>
+              <button
+                type="button"
+                onClick={() => setPreviewUrl(null)}
+                aria-label="Đóng"
+                className="p-1 rounded-lg text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-white/[0.06]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <img
+              src={previewUrl}
+              alt="Xem trước kết quả"
+              className="max-h-[72vh] w-auto object-contain rounded-lg"
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

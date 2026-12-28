@@ -9,8 +9,8 @@ export interface HealthInfo {
 
 export interface UsageInfo {
   authenticated: boolean;
+  user_email?: string | null;
   display_name: string;
-  email?: string | null;
   plan_tier: string;
   daily_used: number;
   daily_limit: number;
@@ -19,16 +19,178 @@ export interface UsageInfo {
   pro_available: boolean;
 }
 
+export interface PlanInfo {
+  code: string;
+  name: string;
+  price_vnd: number;
+  max_cloud_file_mb: number;
+  daily_cloud_jobs: number;
+  is_available: boolean;
+  features: string[];
+}
+
 export interface RuntimeStatus {
   mode: EngineMode;
   label: string;
   health: HealthInfo | null;
 }
 
+export interface ConvertOutputItem {
+  filename: string;
+  size_bytes: number;
+  is_image: boolean;
+  download_url: string;
+  preview_url: string | null;
+}
+
+export interface ConvertFileResult {
+  original_name: string;
+  success: boolean;
+  message: string;
+  error: string;
+  output_files: ConvertOutputItem[];
+}
+
+export interface ConvertBatchResponse {
+  batch_id: string;
+  total: number;
+  success_count: number;
+  error_count: number;
+  has_outputs: boolean;
+  results: ConvertFileResult[];
+}
+
+export interface GDocTabMeta {
+  id: string;
+  title: string;
+}
+
+export interface GDocInfoResponse {
+  success: boolean;
+  doc_id?: string;
+  title?: string;
+  tabs?: GDocTabMeta[];
+  tab_count?: number;
+  detected_tab_id?: string | null;
+  detected_tab_title?: string | null;
+  error?: string;
+}
+
+export interface GDocOutputItem {
+  filename: string;
+  relative_path: string;
+  size_bytes: number;
+  is_image: boolean;
+  download_url: string;
+  preview_url: string;
+}
+
+export interface GDocTabResult {
+  tab_id: string;
+  tab_title: string;
+  folder_name: string;
+  page_count: number;
+  error?: string | null;
+  output_files: GDocOutputItem[];
+}
+
+export interface GDocConvertResponse {
+  success: boolean;
+  batch_id?: string;
+  doc_id?: string;
+  doc_title?: string;
+  is_single_tab?: boolean;
+  total_tabs?: number;
+  total_pages?: number;
+  message?: string;
+  tabs?: GDocTabResult[];
+  has_outputs?: boolean;
+  error?: string;
+}
+
+export interface PdfInfoResponse {
+  success: boolean;
+  filename?: string;
+  title?: string;
+  total_pages?: number;
+  file_size?: number;
+  file_size_mb?: number;
+  is_encrypted?: boolean;
+  error?: string;
+}
+
+export interface PdfParsedRange {
+  start: number;
+  end: number;
+  page_count: number;
+  label: string;
+  tag: string;
+  display_text: string;
+}
+
+export interface PdfSplitItem {
+  filename: string;
+  relative_path: string;
+  size_bytes: number;
+  page_count: number;
+  label: string;
+  download_url: string;
+  range_text?: string;
+}
+
+export interface PdfSplitResponse {
+  success: boolean;
+  batch_id?: string;
+  original_name?: string;
+  batch_folder_name?: string;
+  total_pages?: number;
+  split_count?: number;
+  message?: string;
+  items?: PdfSplitItem[];
+  has_outputs?: boolean;
+  error?: string;
+}
+
+export interface PdfUnlockOutput {
+  filename: string;
+  relative_path: string;
+  size_bytes: number;
+  page_count: number;
+  download_url: string;
+}
+
+export interface PdfUnlockResult {
+  original_name: string;
+  success: boolean;
+  message: string;
+  error: string;
+  was_encrypted: boolean;
+  page_count: number;
+  output_file: PdfUnlockOutput | null;
+}
+
+export interface PdfUnlockResponse {
+  success: boolean;
+  batch_id: string;
+  total: number;
+  success_count: number;
+  error_count: number;
+  has_outputs: boolean;
+  results: PdfUnlockResult[];
+}
+
 declare global {
   interface Window {
     __TAURI_INTERNALS__?: unknown;
   }
+}
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  const idx = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
+  const value = bytes / 1024 ** idx;
+  return `${value >= 100 || idx === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[idx]}`;
 }
 
 async function fetchWithTimeout(url: string, timeoutMs = 1200): Promise<Response> {
@@ -39,6 +201,17 @@ async function fetchWithTimeout(url: string, timeoutMs = 1200): Promise<Response
   } finally {
     window.clearTimeout(timer);
   }
+}
+
+async function extractErrorMessage(res: Response, fallback: string): Promise<string> {
+  try {
+    const data = (await res.json()) as { detail?: unknown; error?: string };
+    if (typeof data.error === 'string' && data.error) return data.error;
+    if (typeof data.detail === 'string' && data.detail) return data.detail;
+  } catch {
+    // Ignore JSON parse failure
+  }
+  return fallback;
 }
 
 export async function detectRuntime(): Promise<RuntimeStatus> {
@@ -55,10 +228,8 @@ export async function detectRuntime(): Promise<RuntimeStatus> {
     if (localRes.ok) {
       const health = (await localRes.json()) as HealthInfo;
       if (health?.status === 'ok') {
-        const isLocalHost =
-          window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
         return {
-          mode: isLocalHost ? 'local-agent' : 'local-agent',
+          mode: 'local-agent',
           label: 'Local Engine Connected',
           health,
         };
@@ -97,4 +268,204 @@ export async function fetchUsage(): Promise<UsageInfo | null> {
   } catch {
     return null;
   }
+}
+
+export async function fetchPlans(): Promise<PlanInfo[]> {
+  try {
+    const res = await fetch('/api/plans', { credentials: 'include' });
+    if (!res.ok) return [];
+    return (await res.json()) as PlanInfo[];
+  } catch {
+    return [];
+  }
+}
+
+export async function loginWithCookie(email: string, password: string): Promise<void> {
+  const body = new URLSearchParams();
+  body.set('username', email);
+  body.set('password', password);
+
+  const res = await fetch('/api/auth/cookie/login', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString(),
+  });
+
+  if (!res.ok) {
+    const msg = await extractErrorMessage(res, 'Đăng nhập thất bại.');
+    if (msg === 'LOGIN_BAD_CREDENTIALS') {
+      throw new Error('Email hoặc mật khẩu không đúng.');
+    }
+    throw new Error(msg);
+  }
+}
+
+export async function registerAccount(
+  email: string,
+  password: string,
+  displayName: string,
+): Promise<void> {
+  const res = await fetch('/api/auth/register', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email,
+      password,
+      display_name: displayName,
+    }),
+  });
+
+  if (!res.ok) {
+    const msg = await extractErrorMessage(res, 'Đăng ký thất bại.');
+    if (msg === 'REGISTER_USER_ALREADY_EXISTS') {
+      throw new Error('Email này đã được đăng ký.');
+    }
+    throw new Error(msg);
+  }
+
+  await loginWithCookie(email, password);
+}
+
+export async function logoutCookie(): Promise<void> {
+  await fetch('/api/auth/cookie/logout', {
+    method: 'POST',
+    credentials: 'include',
+  });
+}
+
+export async function convertFiles(
+  files: File[],
+  mode: string,
+  dpi: number,
+): Promise<ConvertBatchResponse> {
+  const form = new FormData();
+  files.forEach((f) => form.append('files', f));
+  form.append('mode', mode);
+  form.append('dpi', String(dpi));
+
+  const res = await fetch('/api/convert', {
+    method: 'POST',
+    credentials: 'include',
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Chuyển đổi thất bại.'));
+  }
+  return (await res.json()) as ConvertBatchResponse;
+}
+
+export async function getGDocInfo(url: string): Promise<GDocInfoResponse> {
+  const res = await fetch('/api/gdoc/info', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url }),
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Không thể quét tài liệu Google Docs.'));
+  }
+  return (await res.json()) as GDocInfoResponse;
+}
+
+export async function convertGDoc(payload: {
+  url: string;
+  tab_mode: 'auto' | 'single' | 'all';
+  tab_id?: string | null;
+  dpi: number;
+}): Promise<GDocConvertResponse> {
+  const res = await fetch('/api/convert-gdoc', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Chuyển đổi Google Docs thất bại.'));
+  }
+  return (await res.json()) as GDocConvertResponse;
+}
+
+export async function getPdfInfo(file: File): Promise<PdfInfoResponse> {
+  const form = new FormData();
+  form.append('file', file);
+  const res = await fetch('/api/pdf/info', {
+    method: 'POST',
+    credentials: 'include',
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Không thể đọc thông tin tệp PDF.'));
+  }
+  return (await res.json()) as PdfInfoResponse;
+}
+
+export async function parsePdfRanges(
+  rangeText: string,
+  totalPages?: number,
+): Promise<{ success: boolean; items?: PdfParsedRange[]; error?: string }> {
+  const res = await fetch('/api/pdf/parse-ranges', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      range_text: rangeText,
+      total_pages: totalPages ?? null,
+    }),
+  });
+  if (!res.ok) {
+    return { success: false, error: 'Không thể kiểm tra khoảng trang.' };
+  }
+  return (await res.json()) as { success: boolean; items?: PdfParsedRange[]; error?: string };
+}
+
+export async function splitPdf(payload: {
+  file: File;
+  range_text: string;
+  split_mode: 'ranges' | 'fixed' | 'all';
+  fixed_count: number;
+}): Promise<PdfSplitResponse> {
+  const form = new FormData();
+  form.append('file', payload.file);
+  form.append('range_text', payload.range_text);
+  form.append('split_mode', payload.split_mode);
+  form.append('fixed_count', String(payload.fixed_count));
+
+  const res = await fetch('/api/pdf/split', {
+    method: 'POST',
+    credentials: 'include',
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Tách PDF thất bại.'));
+  }
+  return (await res.json()) as PdfSplitResponse;
+}
+
+export async function unlockPdf(files: File[], password: string): Promise<PdfUnlockResponse> {
+  const form = new FormData();
+  files.forEach((f) => form.append('files', f));
+  form.append('password', password);
+
+  const res = await fetch('/api/pdf/unlock', {
+    method: 'POST',
+    credentials: 'include',
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Mở khóa PDF thất bại.'));
+  }
+  return (await res.json()) as PdfUnlockResponse;
+}
+
+export async function openOutputFolder(): Promise<{ success: boolean; message: string }> {
+  const res = await fetch('/api/open-output-folder', {
+    method: 'POST',
+    credentials: 'include',
+  });
+  if (!res.ok) {
+    throw new Error('Không thể mở thư mục output.');
+  }
+  return (await res.json()) as { success: boolean; message: string };
 }
