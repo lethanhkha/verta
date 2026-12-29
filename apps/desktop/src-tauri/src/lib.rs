@@ -3,6 +3,7 @@ use serde_json::json;
 use std::fs;
 use verta_image_core::{convert_image, ConvertOptions, ImageFormatTarget};
 
+mod audio;
 mod updater;
 
 #[tauri::command]
@@ -114,6 +115,11 @@ pub fn run() {
             ping_local_engine,
             convert_image_native,
             convert_image_bytes_native,
+            audio::get_audio_engine_status,
+            audio::probe_audio_bytes_native,
+            audio::convert_audio_bytes_native,
+            audio::trim_audio_bytes_native,
+            audio::merge_audios_bytes_native,
             updater::get_desktop_meta,
             updater::check_app_update,
             updater::install_app_update,
