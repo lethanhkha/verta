@@ -39,6 +39,40 @@ jobs:
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Download FFmpeg Essentials (Windows x64)
+        shell: pwsh
+        run: |
+          $binDir = "apps/desktop/src-tauri/bin"
+          New-Item -ItemType Directory -Force -Path $binDir | Out-Null
+          $zipPath = Join-Path $env:RUNNER_TEMP "ffmpeg-essentials.zip"
+          $extractDir = Join-Path $env:RUNNER_TEMP "ffmpeg-extract"
+          $url = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
+          $downloaded = $false
+          for ($i = 1; $i -le 3; $i++) {
+            try {
+              Write-Host "Downloading FFmpeg essentials (attempt $i)..."
+              Invoke-WebRequest -Uri $url -OutFile $zipPath -UseBasicParsing -TimeoutSec 180
+              $downloaded = $true
+              break
+            } catch {
+              Write-Warning "Attempt $i failed: $_"
+              Start-Sleep -Seconds 5
+            }
+          }
+          if (-not $downloaded) {
+            throw "Failed to download FFmpeg essentials after 3 attempts."
+          }
+          if (Test-Path $extractDir) { Remove-Item -Recurse -Force $extractDir }
+          Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
+          $ffmpegExe = Get-ChildItem -Path $extractDir -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
+          $ffprobeExe = Get-ChildItem -Path $extractDir -Recurse -Filter "ffprobe.exe" | Select-Object -First 1
+          if (-not $ffmpegExe -or -not $ffprobeExe) {
+            throw "ffmpeg.exe or ffprobe.exe not found inside extracted archive."
+          }
+          Copy-Item $ffmpegExe.FullName -Destination (Join-Path $binDir "ffmpeg.exe") -Force
+          Copy-Item $ffprobeExe.FullName -Destination (Join-Path $binDir "ffprobe.exe") -Force
+          Get-ChildItem $binDir | Format-Table Name, Length
+
       - name: Build Tauri Desktop bundles (NSIS + MSI)
         working-directory: apps/desktop/src-tauri
         env:
@@ -66,7 +100,10 @@ jobs:
 
           $portableDir = "portable-stage"
           New-Item -ItemType Directory -Force -Path $portableDir | Out-Null
+          New-Item -ItemType Directory -Force -Path "$portableDir/bin" | Out-Null
           Copy-Item "apps/desktop/src-tauri/target/release/verta-desktop.exe" "$portableDir/Verta.exe"
+          Copy-Item "apps/desktop/src-tauri/bin/ffmpeg.exe" "$portableDir/bin/ffmpeg.exe" -Force
+          Copy-Item "apps/desktop/src-tauri/bin/ffprobe.exe" "$portableDir/bin/ffprobe.exe" -Force
           @"
           Verta Desktop (Windows x64 - Portable)
           =====================================

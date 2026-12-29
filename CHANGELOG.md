@@ -2,6 +2,24 @@
 
 Tất cả các thay đổi đáng chú ý của dự án **Verta** được ghi nhận theo chuẩn [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-29 — Audio Studio (Hybrid FFmpeg)
+
+### Tính năng mới
+- **Audio Studio (Hybrid Local FFmpeg + Cloud FFmpeg):**
+  - Hỗ trợ **10 định dạng âm thanh đích**: `MP3`, `WAV`, `FLAC`, `AAC`, `M4A`, `OGG`, `OPUS`, `WMA`, `AIFF`, `AMR`.
+  - Hỗ trợ **tách âm thanh từ 10 định dạng video phổ biến** (`MP4`, `MKV`, `MOV`, `AVI`, `WEBM`, `WMV`, `FLV`, `M4V`, `3GP`, `TS`) kèm phát hiện sớm video không có track âm thanh.
+  - **Tùy chỉnh chuyên sâu:** Bitrate (`64–320 kbps`), Sample Rate, Channels (Mono/Stereo), chuẩn hóa âm lượng **EBU R128**, xóa Metadata, tự chuẩn hóa tham số nghiêm ngặt cho `AMR-NB` (`8000 Hz` mono) và `OPUS`.
+  - **Cắt âm thanh (Trim):** tự động đọc thời lượng, tích hợp trình phát `<audio>` kèm nút đánh dấu nhanh mốc Bắt đầu / Kết thúc theo thời gian đang phát.
+  - **Gộp âm thanh (Merge):** gộp mượt nhiều tệp khác định dạng / sample rate bằng filter graph `aresample` + `concat`, hỗ trợ sắp xếp thứ tự ↑/↓.
+  - **Nghe thử trực tiếp & Tải `.ZIP`:** hỗ trợ stream preview âm thanh trên Web và đóng gói `.ZIP` cục bộ bằng `fflate` trên Desktop.
+- **Desktop Native FFmpeg Engine (Tauri v2 Rust):**
+  - Bổ sung `apps/desktop/src-tauri/src/audio.rs` với Smart FFmpeg Resolver (`bundled` → `PATH`), cờ `CREATE_NO_WINDOW` không nháy cửa sổ đen trên Windows, RAII dọn file tạm tự động, và 5 Tauri commands.
+  - Nhúng sẵn `ffmpeg.exe` + `ffprobe.exe` (bản essentials static) vào cả bộ cài NSIS/MSI và bản Portable `.zip` để dùng offline 100%, không tốn Cloud quota.
+
+### Hạ tầng & CI/CD
+- Bổ sung `ffmpeg` và `libavcodec-extra` vào `Dockerfile` và job `Test` của CI.
+- Cập nhật `.github/workflows/release-desktop.yml` tự động tải, kiểm chứng và đóng gói FFmpeg essentials cho Windows x64.
+
 ## [0.3.1] - 2026-12-29 — Auto-Updater & Version Sync
 
 ### Tính năng mới
