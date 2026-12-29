@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { AudioStudioPanel } from './components/AudioStudioPanel';
+import { VideoStudioPanel } from './components/VideoStudioPanel';
 import { AuthModal } from './components/AuthModal';
 import { DocumentHubPanel } from './components/DocumentHubPanel';
 import { GDocPanel } from './components/GDocPanel';
@@ -374,6 +375,7 @@ export default function App() {
               onJumpToGDoc={handleJumpToGDoc}
               onOpenImageStudio={() => setActiveTool('image-studio')}
               onOpenAudioStudio={() => setActiveTool('audio-studio')}
+              onOpenVideoStudio={() => setActiveTool('video-studio')}
               onCloudCompleted={() => void refreshUsage()}
               onNotify={showToast}
             />
@@ -383,6 +385,15 @@ export default function App() {
 
           {activeTool === 'audio-studio' && (
             <AudioStudioPanel
+              isDesktopApp={isDesktopApp}
+              maxFileMb={usage?.max_file_mb ?? 50}
+              onCloudCompleted={() => void refreshUsage()}
+              onNotify={showToast}
+            />
+          )}
+
+          {activeTool === 'video-studio' && (
+            <VideoStudioPanel
               isDesktopApp={isDesktopApp}
               maxFileMb={usage?.max_file_mb ?? 50}
               onCloudCompleted={() => void refreshUsage()}

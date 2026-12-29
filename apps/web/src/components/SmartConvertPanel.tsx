@@ -4,6 +4,7 @@ import {
   ArrowRight,
   AudioLines,
   CheckCircle2,
+  Clapperboard,
   Download,
   ExternalLink,
   FolderOpen,
@@ -29,6 +30,7 @@ interface SmartConvertPanelProps {
   onJumpToGDoc: (url: string) => void;
   onOpenImageStudio?: () => void;
   onOpenAudioStudio?: () => void;
+  onOpenVideoStudio?: () => void;
   onCloudCompleted: () => void;
   onNotify: (message: string) => void;
 }
@@ -47,9 +49,27 @@ const AUDIO_EXTENSIONS = [
   '.amr',
 ];
 
+const VIDEO_EXTENSIONS = [
+  '.mp4',
+  '.mkv',
+  '.mov',
+  '.avi',
+  '.webm',
+  '.wmv',
+  '.flv',
+  '.m4v',
+  '.3gp',
+  '.ts',
+];
+
 function isAudioFileName(name: string): boolean {
   const lower = name.toLowerCase();
   return AUDIO_EXTENSIONS.some((ext) => lower.endsWith(ext));
+}
+
+function isVideoFileName(name: string): boolean {
+  const lower = name.toLowerCase();
+  return VIDEO_EXTENSIONS.some((ext) => lower.endsWith(ext));
 }
 
 const MODE_COPY = {
@@ -88,6 +108,7 @@ export function SmartConvertPanel({
   onJumpToGDoc,
   onOpenImageStudio,
   onOpenAudioStudio,
+  onOpenVideoStudio,
   onCloudCompleted,
   onNotify,
 }: SmartConvertPanelProps) {
@@ -101,6 +122,7 @@ export function SmartConvertPanel({
   const [oversizedFiles, setOversizedFiles] = useState<OversizedFileInfo[]>([]);
   const [batch, setBatch] = useState<ConvertBatchResponse | null>(null);
   const [detectedAudioFiles, setDetectedAudioFiles] = useState<string[]>([]);
+  const [detectedVideoFiles, setDetectedVideoFiles] = useState<string[]>([]);
   const [quickGdocUrl, setQuickGdocUrl] = useState('');
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
@@ -144,9 +166,11 @@ export function SmartConvertPanel({
     if (list.length === 0) return;
 
     const audioFiles = list.filter((f) => isAudioFileName(f.name));
-    if (audioFiles.length > 0) {
-      setDetectedAudioFiles(audioFiles.map((f) => f.name));
-      const remaining = list.filter((f) => !isAudioFileName(f.name));
+    const videoFiles = list.filter((f) => isVideoFileName(f.name));
+    setDetectedAudioFiles(audioFiles.map((f) => f.name));
+    setDetectedVideoFiles(videoFiles.map((f) => f.name));
+    if (audioFiles.length > 0 || videoFiles.length > 0) {
+      const remaining = list.filter((f) => !isAudioFileName(f.name) && !isVideoFileName(f.name));
       if (remaining.length > 0) {
         void runConversion(remaining);
       } else {
@@ -157,6 +181,7 @@ export function SmartConvertPanel({
     }
 
     setDetectedAudioFiles([]);
+    setDetectedVideoFiles([]);
     void runConversion(list);
   };
 
@@ -294,6 +319,34 @@ export function SmartConvertPanel({
         onDismiss={() => setOversizedFiles([])}
         onOpenImageStudio={onOpenImageStudio}
       />
+
+      {detectedVideoFiles.length > 0 && (
+        <div className="rounded-2xl bg-[#8B5CF6]/[0.08] border border-[#8B5CF6]/30 p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="h-9 w-9 rounded-xl bg-[#8B5CF6]/15 border border-[#8B5CF6]/30 flex items-center justify-center text-[#C4B5FD] shrink-0">
+              <Clapperboard className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-sm font-semibold text-[#F8FAFC]">
+                Phát hiện {detectedVideoFiles.length} tệp video
+              </h3>
+              <p className="text-xs text-[#94A3B8]">
+                Mở trong <span className="text-[#E2E8F0] font-medium">Video &amp; GIF Studio</span> để chuyển đổi, nén Target MB, xuất GIF hoặc trích xuất phụ đề.
+              </p>
+            </div>
+          </div>
+          {onOpenVideoStudio && (
+            <button
+              type="button"
+              onClick={onOpenVideoStudio}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-[#8B5CF6] hover:bg-[#7C3AED] text-white transition-colors shrink-0"
+            >
+              <span>Mở Video &amp; GIF Studio</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      )}
 
       {detectedAudioFiles.length > 0 && (
         <div className="rounded-2xl bg-[#10B981]/[0.07] border border-[#10B981]/25 p-4 space-y-3">

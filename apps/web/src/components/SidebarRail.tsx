@@ -1,5 +1,6 @@
 import {
   AudioLines,
+  Clapperboard,
   FileImage,
   FileSpreadsheet,
   FileStack,
@@ -24,6 +25,7 @@ export type WorkspaceToolId =
   | 'auto'
   | 'image-studio'
   | 'audio-studio'
+  | 'video-studio'
   | 'document-hub'
   | 'word-png'
   | 'gdocs'
@@ -90,6 +92,13 @@ export function SidebarRail({
       id: 'audio-studio',
       label: 'Audio Studio',
       icon: AudioLines,
+      badge: isDesktopApp ? 'LOCAL' : 'NEW',
+      badgeTone: 'emerald',
+    },
+    {
+      id: 'video-studio',
+      label: 'Video & GIF Studio',
+      icon: Clapperboard,
       badge: isDesktopApp ? 'LOCAL' : 'NEW',
       badgeTone: 'emerald',
     },
