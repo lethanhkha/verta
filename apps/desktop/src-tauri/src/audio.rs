@@ -26,10 +26,10 @@ pub struct AudioMergeInput {
     pub filename: String,
 }
 
-pub struct TempWorkDir(PathBuf);
+pub(crate) struct TempWorkDir(PathBuf);
 
 impl TempWorkDir {
-    pub fn new() -> Result<Self, String> {
+    pub(crate) fn new() -> Result<Self, String> {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
@@ -41,7 +41,7 @@ impl TempWorkDir {
         Ok(Self(dir))
     }
 
-    pub fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.0
     }
 }
@@ -52,7 +52,7 @@ impl Drop for TempWorkDir {
     }
 }
 
-fn new_command(program: &Path) -> Command {
+pub(crate) fn new_command(program: &Path) -> Command {
     let mut cmd = Command::new(program);
     #[cfg(target_os = "windows")]
     {
@@ -61,7 +61,7 @@ fn new_command(program: &Path) -> Command {
     cmd
 }
 
-fn resolve_binary(name: &str) -> Option<(PathBuf, &'static str)> {
+pub(crate) fn resolve_binary(name: &str) -> Option<(PathBuf, &'static str)> {
     let file_name = format!("{name}{EXE_EXT}");
 
     if let Ok(exe_path) = std::env::current_exe() {

@@ -5,6 +5,7 @@ use verta_image_core::{convert_image, ConvertOptions, ImageFormatTarget};
 
 mod audio;
 mod updater;
+mod video;
 
 #[tauri::command]
 fn ping_local_engine() -> serde_json::Value {
@@ -120,6 +121,18 @@ pub fn run() {
             audio::convert_audio_bytes_native,
             audio::trim_audio_bytes_native,
             audio::merge_audios_bytes_native,
+            video::pick_video_file_native,
+            video::pick_save_path_native,
+            video::probe_video_path_native,
+            video::probe_video_bytes_native,
+            video::convert_video_path_native,
+            video::convert_video_bytes_native,
+            video::video_to_gif_path_native,
+            video::video_to_gif_bytes_native,
+            video::trim_video_path_native,
+            video::trim_video_bytes_native,
+            video::extract_subtitle_path_native,
+            video::extract_subtitle_bytes_native,
             updater::get_desktop_meta,
             updater::check_app_update,
             updater::install_app_update,
