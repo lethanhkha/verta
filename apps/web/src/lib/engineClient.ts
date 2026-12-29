@@ -1,5 +1,33 @@
 export type EngineMode = 'tauri-native' | 'local-agent' | 'cloud';
 
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.3.0';
+
+export interface DesktopMeta {
+  version: string;
+  is_portable: boolean;
+  platform: string;
+  arch: string;
+}
+
+export interface UpdateCheckResult {
+  available: boolean;
+  current_version: string;
+  latest_version: string;
+  release_notes: string;
+  pub_date?: string | null;
+  is_portable: boolean;
+  release_url: string;
+  portable_download_url: string;
+}
+
+export interface UpdateProgressInfo {
+  status: 'idle' | 'checking' | 'downloading' | 'installing' | 'up_to_date' | 'error';
+  downloaded_bytes: number;
+  total_bytes: number | null;
+  percent: number;
+  error: string | null;
+}
+
 export interface HealthInfo {
   status: string;
   service?: string;
@@ -931,4 +959,42 @@ export async function comparePdfs(
     throw new Error(await extractErrorMessage(res, 'So sánh PDF thất bại.'));
   }
   return (await res.json()) as PdfCompareResponse;
+}
+
+export async function getDesktopMeta(): Promise<DesktopMeta | null> {
+  if (!isTauriDesktop()) return null;
+  return invokeTauri<DesktopMeta>('get_desktop_meta');
+}
+
+export async function checkDesktopUpdate(): Promise<UpdateCheckResult> {
+  return invokeTauri<UpdateCheckResult>('check_app_update');
+}
+
+export async function installDesktopUpdate(): Promise<void> {
+  return invokeTauri<void>('install_app_update');
+}
+
+export async function getDesktopUpdateProgress(): Promise<UpdateProgressInfo> {
+  return invokeTauri<UpdateProgressInfo>('get_update_progress');
+}
+
+export async function checkWebVersionDrift(): Promise<{
+  hasNewVersion: boolean;
+  serverVersion?: string;
+}> {
+  try {
+    const res = await fetch('/api/health', { cache: 'no-store' });
+    if (!res.ok) return { hasNewVersion: false };
+    const data = (await res.json()) as { version?: unknown };
+    if (
+      typeof data?.version === 'string' &&
+      data.version.trim() &&
+      data.version.trim() !== APP_VERSION
+    ) {
+      return { hasNewVersion: true, serverVersion: data.version.trim() };
+    }
+    return { hasNewVersion: false };
+  } catch {
+    return { hasNewVersion: false };
+  }
 }
