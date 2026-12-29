@@ -37,6 +37,7 @@ from backend.schemas import PlanOut, UsageOut, UserCreate, UserRead, UserUpdate
 from converters import registry, ConversionResult
 from converters import document_converters
 from converters import google_docs as gdoc_converter
+from converters import pdf_ocr
 from converters import pdf_splitter
 from converters import pdf_tools
 from converters import pdf_unlocker
@@ -784,6 +785,109 @@ async def convert_document_endpoint(
                 temp_path.unlink()
             except Exception:
                 pass
+
+
+@app.post("/api/pdf/ocr")
+async def pdf_ocr_endpoint(
+    request: Request,
+    file: UploadFile = File(...),
+    languages: str = Form("vie+eng"),
+    output_format: str = Form("searchable_pdf"),
+    dpi: int = Form(200),
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Nhận dạng văn bản OCR (tiếng Việt + Anh) từ PDF scan."""
+    if not file:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Chưa có tệp PDF nào."})
+
+    await check_and_log_cloud_quota(
+        session,
+        user,
+        request,
+        tool_id="pdf_ocr",
+        file_count=1,
+        total_bytes=getattr(file, "size", 0) or 0,
+    )
+
+    batch_id = uuid.uuid4().hex[:10]
+    original_name = file.filename or "scan.pdf"
+    temp_path = UPLOADS_DIR / f"ocr_{batch_id}.pdf"
+    try:
+        with open(temp_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer, length=1024 * 1024)
+
+        res: ConversionResult = await run_in_threadpool(
+            pdf_ocr.ocr_pdf,
+            input_path=temp_path,
+            output_dir=OUTPUT_DIR,
+            languages=languages,
+            output_format=output_format,
+            dpi=dpi,
+            original_filename=original_name,
+            batch_prefix=batch_id,
+        )
+        if not res.success:
+            return JSONResponse(status_code=400, content={"success": False, "error": res.error})
+        return {"success": True, "batch_id": batch_id, "message": res.message, **res.extra_data}
+    finally:
+        if temp_path.exists():
+            try:
+                temp_path.unlink()
+            except Exception:
+                pass
+
+
+@app.post("/api/pdf/compare")
+async def pdf_compare_endpoint(
+    request: Request,
+    file_a: UploadFile = File(...),
+    file_b: UploadFile = File(...),
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """So sánh nội dung văn bản giữa 2 tệp PDF và xuất báo cáo HTML."""
+    if not file_a or not file_b:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Cần chọn đủ 2 tệp PDF để so sánh."})
+
+    total_bytes = (getattr(file_a, "size", 0) or 0) + (getattr(file_b, "size", 0) or 0)
+    await check_and_log_cloud_quota(
+        session,
+        user,
+        request,
+        tool_id="pdf_compare",
+        file_count=2,
+        total_bytes=total_bytes,
+    )
+
+    batch_id = uuid.uuid4().hex[:10]
+    temp_a = UPLOADS_DIR / f"cmp_{batch_id}_a.pdf"
+    temp_b = UPLOADS_DIR / f"cmp_{batch_id}_b.pdf"
+    try:
+        with open(temp_a, "wb") as buffer:
+            shutil.copyfileobj(file_a.file, buffer, length=1024 * 1024)
+        with open(temp_b, "wb") as buffer:
+            shutil.copyfileobj(file_b.file, buffer, length=1024 * 1024)
+
+        res: ConversionResult = await run_in_threadpool(
+            pdf_ocr.compare_pdfs,
+            path_a=temp_a,
+            path_b=temp_b,
+            output_dir=OUTPUT_DIR,
+            name_a=file_a.filename or "file_a.pdf",
+            name_b=file_b.filename or "file_b.pdf",
+            batch_prefix=batch_id,
+        )
+        if not res.success:
+            return JSONResponse(status_code=400, content={"success": False, "error": res.error})
+        return {"success": True, "batch_id": batch_id, "message": res.message, **res.extra_data}
+    finally:
+        for p in (temp_a, temp_b):
+            if p.exists():
+                try:
+                    p.unlink()
+                except Exception:
+                    pass
 
 
 @app.post("/api/pdf/thumbnails")
