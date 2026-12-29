@@ -35,6 +35,8 @@ from backend.quota import (
 )
 from backend.schemas import PlanOut, UsageOut, UserCreate, UserRead, UserUpdate
 from converters import registry, ConversionResult
+from converters import audio_engine
+from converters import audio_converters
 from converters import document_converters
 from converters import google_docs as gdoc_converter
 from converters import pdf_ocr
@@ -1344,8 +1346,326 @@ async def preview_image(filepath: str):
         media_type = "image/jpeg"
     elif ext == ".webp":
         media_type = "image/webp"
+    elif ext in {".mp3"}:
+        media_type = "audio/mpeg"
+    elif ext == ".wav":
+        media_type = "audio/wav"
+    elif ext == ".flac":
+        media_type = "audio/flac"
+    elif ext == ".aac":
+        media_type = "audio/aac"
+    elif ext == ".m4a":
+        media_type = "audio/mp4"
+    elif ext == ".ogg":
+        media_type = "audio/ogg"
+    elif ext == ".opus":
+        media_type = "audio/opus"
+    elif ext == ".wma":
+        media_type = "audio/x-ms-wma"
+    elif ext in {".aiff", ".aif"}:
+        media_type = "audio/aiff"
+    elif ext == ".amr":
+        media_type = "audio/amr"
 
     return FileResponse(str(target_path), media_type=media_type)
+
+
+def _audio_temp_suffix(filename: Optional[str], default: str = ".bin") -> str:
+    suffix = Path(filename or "").suffix.lower()
+    if suffix and re_match_ascii_suffix(suffix):
+        return suffix
+    return default
+
+
+def re_match_ascii_suffix(suffix: str) -> bool:
+    return bool(suffix) and all(ch.isalnum() or ch == "." for ch in suffix) and len(suffix) <= 10
+
+
+@app.get("/api/audio/formats")
+async def get_audio_formats():
+    """Trả về danh sách định dạng âm thanh/video hỗ trợ cho Audio Studio."""
+    return {
+        "success": True,
+        "formats": audio_converters.AUDIO_OUTPUT_FORMATS,
+        "audio_extensions": sorted(audio_converters.SUPPORTED_AUDIO_EXTENSIONS),
+        "video_extensions": sorted(audio_converters.SUPPORTED_VIDEO_EXTENSIONS),
+        "ffmpeg_available": bool(audio_engine.find_ffmpeg()),
+    }
+
+
+@app.post("/api/audio/probe")
+async def probe_audio_endpoint(file: UploadFile = File(...)):
+    """Đọc thông tin kỹ thuật của tệp âm thanh/video."""
+    if not file:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Chưa có tệp nào."})
+
+    original_name = file.filename or "audio"
+    suffix = _audio_temp_suffix(original_name)
+    temp_path = UPLOADS_DIR / f"audio_probe_{uuid.uuid4().hex[:10]}{suffix}"
+    try:
+        with open(temp_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer, length=1024 * 1024)
+        info = await run_in_threadpool(audio_engine.probe_media, temp_path)
+        info["filename"] = original_name
+        return {"success": True, "info": info}
+    except Exception as e:
+        return JSONResponse(status_code=400, content={"success": False, "error": str(e)})
+    finally:
+        if temp_path.exists():
+            try:
+                temp_path.unlink()
+            except Exception:
+                pass
+
+
+@app.post("/api/audio/convert")
+async def convert_audio_endpoint(
+    request: Request,
+    files: List[UploadFile] = File(...),
+    target_format: str = Form("mp3"),
+    bitrate_kbps: Optional[int] = Form(192),
+    sample_rate: Optional[int] = Form(None),
+    channels: Optional[int] = Form(None),
+    normalize_loudness: bool = Form(False),
+    strip_metadata: bool = Form(False),
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Chuyển đổi hàng loạt tệp âm thanh/video sang định dạng âm thanh."""
+    if not files:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Không có tệp nào được tải lên."})
+
+    total_bytes = sum(getattr(f, "size", 0) or 0 for f in files)
+    await check_and_log_cloud_quota(
+        session,
+        user,
+        request,
+        tool_id="audio_convert",
+        file_count=len(files),
+        total_bytes=total_bytes,
+    )
+
+    batch_id = uuid.uuid4().hex[:10]
+    results = []
+    batch_all_output_files = []
+
+    for idx, upload_file in enumerate(files):
+        original_name = upload_file.filename or f"audio_{idx}"
+        suffix = _audio_temp_suffix(original_name)
+        temp_input_path = UPLOADS_DIR / f"audio_conv_{batch_id}_{idx}{suffix}"
+        try:
+            with open(temp_input_path, "wb") as buffer:
+                shutil.copyfileobj(upload_file.file, buffer, length=1024 * 1024)
+
+            conv_result: ConversionResult = await run_in_threadpool(
+                audio_converters.convert_audio,
+                input_path=temp_input_path,
+                output_dir=OUTPUT_DIR,
+                target_format=target_format,
+                bitrate_kbps=bitrate_kbps,
+                sample_rate=sample_rate,
+                channels=channels,
+                normalize_loudness=normalize_loudness,
+                strip_metadata=strip_metadata,
+                original_filename=original_name,
+                batch_prefix=batch_id,
+            )
+
+            item = {
+                "original_name": original_name,
+                "success": conv_result.success,
+                "message": conv_result.message,
+                "error": conv_result.error,
+            }
+            if conv_result.success:
+                extra = conv_result.extra_data or {}
+                rel_path = extra.get("relative_path", "")
+                if rel_path:
+                    batch_all_output_files.append(
+                        (OUTPUT_DIR / rel_path, extra.get("filename", Path(rel_path).name))
+                    )
+                item.update({
+                    "filename": extra.get("filename", ""),
+                    "relative_path": rel_path,
+                    "size_bytes": extra.get("size_bytes", 0),
+                    "duration": extra.get("duration", 0),
+                    "mime_type": extra.get("mime_type", ""),
+                    "download_url": extra.get("download_url", ""),
+                    "preview_url": extra.get("preview_url", ""),
+                })
+            results.append(item)
+        except Exception as e:
+            results.append({
+                "original_name": original_name,
+                "success": False,
+                "message": "",
+                "error": f"Lỗi hệ thống: {str(e)}",
+            })
+        finally:
+            if temp_input_path.exists():
+                try:
+                    temp_input_path.unlink()
+                except Exception:
+                    pass
+
+    batch_store[batch_id] = batch_all_output_files
+    success_count = sum(1 for r in results if r["success"])
+
+    return {
+        "success": success_count > 0,
+        "batch_id": batch_id,
+        "total": len(results),
+        "success_count": success_count,
+        "error_count": len(results) - success_count,
+        "has_outputs": len(batch_all_output_files) > 0,
+        "results": results,
+    }
+
+
+@app.post("/api/audio/trim")
+async def trim_audio_endpoint(
+    request: Request,
+    file: UploadFile = File(...),
+    start_sec: float = Form(0.0),
+    end_sec: float = Form(1.0),
+    target_format: Optional[str] = Form(None),
+    bitrate_kbps: Optional[int] = Form(192),
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Cắt một đoạn âm thanh từ tệp tải lên."""
+    if not file:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Chưa có tệp nào."})
+
+    await check_and_log_cloud_quota(
+        session,
+        user,
+        request,
+        tool_id="audio_trim",
+        file_count=1,
+        total_bytes=getattr(file, "size", 0) or 0,
+    )
+
+    batch_id = uuid.uuid4().hex[:10]
+    original_name = file.filename or "audio"
+    suffix = _audio_temp_suffix(original_name)
+    temp_path = UPLOADS_DIR / f"audio_trim_{batch_id}{suffix}"
+    try:
+        with open(temp_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer, length=1024 * 1024)
+
+        res: ConversionResult = await run_in_threadpool(
+            audio_converters.trim_audio,
+            input_path=temp_path,
+            output_dir=OUTPUT_DIR,
+            start_sec=start_sec,
+            end_sec=end_sec,
+            target_format=target_format,
+            bitrate_kbps=bitrate_kbps,
+            original_filename=original_name,
+            batch_prefix=batch_id,
+        )
+        if not res.success:
+            return JSONResponse(status_code=400, content={"success": False, "error": res.error})
+
+        extra = res.extra_data or {}
+        rel_path = extra.get("relative_path", "")
+        if rel_path:
+            batch_store[batch_id] = [(OUTPUT_DIR / rel_path, extra.get("filename", Path(rel_path).name))]
+
+        return {
+            "success": True,
+            "batch_id": batch_id,
+            "filename": extra.get("filename", ""),
+            "relative_path": rel_path,
+            "download_url": extra.get("download_url", ""),
+            "preview_url": extra.get("preview_url", ""),
+            "size_bytes": extra.get("size_bytes", 0),
+            "duration": extra.get("duration", 0),
+        }
+    except Exception as e:
+        return JSONResponse(status_code=400, content={"success": False, "error": str(e)})
+    finally:
+        if temp_path.exists():
+            try:
+                temp_path.unlink()
+            except Exception:
+                pass
+
+
+@app.post("/api/audio/merge")
+async def merge_audio_endpoint(
+    request: Request,
+    files: List[UploadFile] = File(...),
+    target_format: str = Form("mp3"),
+    bitrate_kbps: Optional[int] = Form(192),
+    normalize_loudness: bool = Form(False),
+    output_name: str = Form("merged_audio"),
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Ghép nhiều tệp âm thanh thành một tệp duy nhất."""
+    if not files or len(files) < 2:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Cần ít nhất 2 tệp âm thanh để ghép."})
+
+    total_bytes = sum(getattr(f, "size", 0) or 0 for f in files)
+    await check_and_log_cloud_quota(
+        session,
+        user,
+        request,
+        tool_id="audio_merge",
+        file_count=len(files),
+        total_bytes=total_bytes,
+    )
+
+    batch_id = uuid.uuid4().hex[:10]
+    temp_paths: List[Path] = []
+    try:
+        for idx, upload_file in enumerate(files):
+            suffix = _audio_temp_suffix(upload_file.filename, default=".bin")
+            temp_path = UPLOADS_DIR / f"audio_merge_{batch_id}_{idx}{suffix}"
+            with open(temp_path, "wb") as buffer:
+                shutil.copyfileobj(upload_file.file, buffer, length=1024 * 1024)
+            temp_paths.append(temp_path)
+
+        res: ConversionResult = await run_in_threadpool(
+            audio_converters.merge_audios,
+            input_paths=temp_paths,
+            output_dir=OUTPUT_DIR,
+            target_format=target_format,
+            bitrate_kbps=bitrate_kbps,
+            normalize_loudness=normalize_loudness,
+            output_name=output_name,
+            batch_prefix=batch_id,
+        )
+        if not res.success:
+            return JSONResponse(status_code=400, content={"success": False, "error": res.error})
+
+        extra = res.extra_data or {}
+        rel_path = extra.get("relative_path", "")
+        if rel_path:
+            batch_store[batch_id] = [(OUTPUT_DIR / rel_path, extra.get("filename", Path(rel_path).name))]
+
+        return {
+            "success": True,
+            "batch_id": batch_id,
+            "filename": extra.get("filename", ""),
+            "relative_path": rel_path,
+            "download_url": extra.get("download_url", ""),
+            "preview_url": extra.get("preview_url", ""),
+            "size_bytes": extra.get("size_bytes", 0),
+            "duration": extra.get("duration", 0),
+            "input_count": len(temp_paths),
+        }
+    except Exception as e:
+        return JSONResponse(status_code=400, content={"success": False, "error": str(e)})
+    finally:
+        for p in temp_paths:
+            if p.exists():
+                try:
+                    p.unlink()
+                except Exception:
+                    pass
 
 
 @app.get("/api/download-batch-zip/{batch_id}")
