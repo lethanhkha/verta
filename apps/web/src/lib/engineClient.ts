@@ -1496,3 +1496,423 @@ export async function mergeAudioFiles(
     error: data.error,
   };
 }
+
+
+// ============================================================================
+// Video & GIF Studio (Hybrid Desktop-First FFmpeg + Cloud API)
+// ============================================================================
+
+export type VideoFormatCode =
+  | 'mp4'
+  | 'mkv'
+  | 'mov'
+  | 'avi'
+  | 'webm'
+  | 'wmv'
+  | 'flv'
+  | 'm4v'
+  | '3gp'
+  | 'ts';
+
+export type VideoCodecChoice = 'auto' | 'h264' | 'h265' | 'vp9' | 'av1';
+
+export interface SubtitleStreamInfo {
+  stream_index: number;
+  sub_index: number;
+  codec: string;
+  language: string;
+  title: string;
+  is_text: boolean;
+}
+
+export interface VideoProbeInfo {
+  duration: number;
+  size_bytes: number;
+  format_name?: string;
+  has_video: boolean;
+  has_audio: boolean;
+  video_codec?: string | null;
+  audio_codec?: string | null;
+  width: number;
+  height: number;
+  fps: number;
+  subtitle_streams: SubtitleStreamInfo[];
+}
+
+export interface VideoConvertOptions {
+  targetFormat: VideoFormatCode;
+  vcodec?: VideoCodecChoice;
+  resolutionHeight?: number | null;
+  fps?: number | null;
+  crf?: number | null;
+  targetMb?: number | null;
+  muteAudio?: boolean;
+}
+
+export interface VideoGifOptions {
+  outputFormat: 'gif' | 'webp';
+  fps?: number;
+  width?: number;
+  startSec?: number;
+  endSec?: number | null;
+  quality?: number;
+}
+
+export interface VideoActionResult {
+  success: boolean;
+  filename?: string;
+  output_path?: string;
+  download_url?: string;
+  preview_url?: string;
+  size_bytes?: number;
+  duration?: number;
+  mime_type?: string;
+  engine: 'local' | 'cloud';
+  error?: string;
+}
+
+function bytesNativeToActionResult(raw: {
+  bytes_base64: string;
+  filename: string;
+  mime_type?: string;
+  output_size?: number;
+  duration?: number;
+}): VideoActionResult {
+  const bytes = base64ToUint8Array(raw.bytes_base64);
+  const mime = raw.mime_type || 'application/octet-stream';
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const blobUrl = URL.createObjectURL(new Blob([copy], { type: mime }));
+  return {
+    success: true,
+    filename: raw.filename,
+    download_url: blobUrl,
+    preview_url: blobUrl,
+    size_bytes: raw.output_size ?? bytes.byteLength,
+    duration: raw.duration,
+    mime_type: mime,
+    engine: 'local',
+  };
+}
+
+export async function pickDesktopVideoFile(): Promise<string | null> {
+  if (!isTauriDesktop()) return null;
+  return invokeTauri<string | null>('pick_video_file_native');
+}
+
+export async function pickDesktopSavePath(
+  defaultName: string,
+  extension: string,
+): Promise<string | null> {
+  if (!isTauriDesktop()) return null;
+  return invokeTauri<string | null>('pick_save_path_native', {
+    defaultName,
+    extension,
+  });
+}
+
+export async function probeVideoPath(inputPath: string): Promise<VideoProbeInfo> {
+  return invokeTauri<VideoProbeInfo>('probe_video_path_native', { inputPath });
+}
+
+export async function probeVideoFile(file: File): Promise<VideoProbeInfo> {
+  if (isTauriDesktop()) {
+    const status = await getAudioEngineStatus().catch(() => null);
+    if (status?.available && (status.source === 'bundled' || status.source === 'system')) {
+      const inputBase64 = await fileToBase64(file);
+      return invokeTauri<VideoProbeInfo>('probe_video_bytes_native', {
+        inputBase64,
+        filename: file.name,
+      });
+    }
+  }
+  const form = new FormData();
+  form.append('file', file);
+  const res = await apiFetch('/api/video/probe', { method: 'POST', body: form });
+  if (!res.ok) throw new Error(await extractErrorMessage(res, 'Không thể đọc thông tin video.'));
+  const data = (await res.json()) as { success: boolean; info: VideoProbeInfo };
+  return data.info;
+}
+
+export async function convertVideoPath(
+  inputPath: string,
+  outputPath: string,
+  opts: VideoConvertOptions,
+): Promise<VideoActionResult> {
+  const raw = await invokeTauri<{
+    output_path: string;
+    filename: string;
+    mime_type?: string;
+    output_size?: number;
+    duration?: number;
+  }>('convert_video_path_native', {
+    inputPath,
+    outputPath,
+    targetFormat: opts.targetFormat,
+    vcodec: opts.vcodec ?? 'auto',
+    resolutionHeight: opts.resolutionHeight ?? null,
+    fps: opts.fps ?? null,
+    crf: opts.crf ?? 23,
+    targetMb: opts.targetMb ?? null,
+    muteAudio: Boolean(opts.muteAudio),
+  });
+  return {
+    success: true,
+    filename: raw.filename,
+    output_path: raw.output_path,
+    size_bytes: raw.output_size,
+    duration: raw.duration,
+    mime_type: raw.mime_type,
+    engine: 'local',
+  };
+}
+
+export async function convertVideoFile(
+  file: File,
+  opts: VideoConvertOptions,
+): Promise<VideoActionResult> {
+  if (isTauriDesktop()) {
+    const status = await getAudioEngineStatus().catch(() => null);
+    if (status?.available && (status.source === 'bundled' || status.source === 'system')) {
+      const inputBase64 = await fileToBase64(file);
+      const raw = await invokeTauri<{
+        bytes_base64: string;
+        filename: string;
+        mime_type?: string;
+        output_size?: number;
+        duration?: number;
+      }>('convert_video_bytes_native', {
+        inputBase64,
+        filename: file.name,
+        targetFormat: opts.targetFormat,
+        vcodec: opts.vcodec ?? 'auto',
+        resolutionHeight: opts.resolutionHeight ?? null,
+        fps: opts.fps ?? null,
+        crf: opts.crf ?? 23,
+        targetMb: opts.targetMb ?? null,
+        muteAudio: Boolean(opts.muteAudio),
+      });
+      return bytesNativeToActionResult(raw);
+    }
+  }
+  const form = new FormData();
+  form.append('file', file);
+  form.append('target_format', opts.targetFormat);
+  form.append('vcodec', opts.vcodec ?? 'auto');
+  if (opts.resolutionHeight) form.append('resolution_height', String(opts.resolutionHeight));
+  if (opts.fps) form.append('fps', String(opts.fps));
+  if (opts.crf !== null && opts.crf !== undefined) form.append('crf', String(opts.crf));
+  if (opts.targetMb) form.append('target_mb', String(opts.targetMb));
+  form.append('mute_audio', String(Boolean(opts.muteAudio)));
+
+  const res = await apiFetch('/api/video/convert', { method: 'POST', body: form });
+  if (!res.ok) throw new Error(await extractErrorMessage(res, 'Chuyển đổi video thất bại.'));
+  const data = (await res.json()) as Partial<VideoActionResult>;
+  return { ...data, success: Boolean(data.success), engine: 'cloud' };
+}
+
+export async function videoToGifPath(
+  inputPath: string,
+  outputPath: string,
+  opts: VideoGifOptions,
+): Promise<VideoActionResult> {
+  const raw = await invokeTauri<{
+    output_path: string;
+    filename: string;
+    mime_type?: string;
+    output_size?: number;
+  }>('video_to_gif_path_native', {
+    inputPath,
+    outputPath,
+    outputFormat: opts.outputFormat,
+    fps: opts.fps ?? 12,
+    width: opts.width ?? 480,
+    startSec: opts.startSec ?? 0,
+    endSec: opts.endSec ?? null,
+    quality: opts.quality ?? 75,
+  });
+  return {
+    success: true,
+    filename: raw.filename,
+    output_path: raw.output_path,
+    size_bytes: raw.output_size,
+    mime_type: raw.mime_type,
+    engine: 'local',
+  };
+}
+
+export async function videoToGifFile(
+  file: File,
+  opts: VideoGifOptions,
+): Promise<VideoActionResult> {
+  if (isTauriDesktop()) {
+    const status = await getAudioEngineStatus().catch(() => null);
+    if (status?.available && (status.source === 'bundled' || status.source === 'system')) {
+      const inputBase64 = await fileToBase64(file);
+      const raw = await invokeTauri<{
+        bytes_base64: string;
+        filename: string;
+        mime_type?: string;
+        output_size?: number;
+      }>('video_to_gif_bytes_native', {
+        inputBase64,
+        filename: file.name,
+        outputFormat: opts.outputFormat,
+        fps: opts.fps ?? 12,
+        width: opts.width ?? 480,
+        startSec: opts.startSec ?? 0,
+        endSec: opts.endSec ?? null,
+        quality: opts.quality ?? 75,
+      });
+      return bytesNativeToActionResult(raw);
+    }
+  }
+  const form = new FormData();
+  form.append('file', file);
+  form.append('output_format', opts.outputFormat);
+  form.append('fps', String(opts.fps ?? 12));
+  form.append('width', String(opts.width ?? 480));
+  form.append('start_sec', String(opts.startSec ?? 0));
+  if (opts.endSec !== null && opts.endSec !== undefined) form.append('end_sec', String(opts.endSec));
+  form.append('quality', String(opts.quality ?? 75));
+
+  const res = await apiFetch('/api/video/to-gif', { method: 'POST', body: form });
+  if (!res.ok) throw new Error(await extractErrorMessage(res, 'Tạo GIF/WebP thất bại.'));
+  const data = (await res.json()) as Partial<VideoActionResult>;
+  return { ...data, success: Boolean(data.success), engine: 'cloud' };
+}
+
+export async function trimVideoPath(
+  inputPath: string,
+  outputPath: string,
+  startSec: number,
+  endSec: number,
+  fastCopy: boolean,
+  targetFormat?: VideoFormatCode,
+): Promise<VideoActionResult> {
+  const raw = await invokeTauri<{
+    output_path: string;
+    filename: string;
+    mime_type?: string;
+    output_size?: number;
+    duration?: number;
+  }>('trim_video_path_native', {
+    inputPath,
+    outputPath,
+    startSec,
+    endSec,
+    fastCopy,
+    targetFormat: targetFormat ?? null,
+  });
+  return {
+    success: true,
+    filename: raw.filename,
+    output_path: raw.output_path,
+    size_bytes: raw.output_size,
+    duration: raw.duration,
+    mime_type: raw.mime_type,
+    engine: 'local',
+  };
+}
+
+export async function trimVideoFile(
+  file: File,
+  startSec: number,
+  endSec: number,
+  fastCopy: boolean,
+  targetFormat?: VideoFormatCode,
+): Promise<VideoActionResult> {
+  if (isTauriDesktop()) {
+    const status = await getAudioEngineStatus().catch(() => null);
+    if (status?.available && (status.source === 'bundled' || status.source === 'system')) {
+      const inputBase64 = await fileToBase64(file);
+      const raw = await invokeTauri<{
+        bytes_base64: string;
+        filename: string;
+        mime_type?: string;
+        output_size?: number;
+        duration?: number;
+      }>('trim_video_bytes_native', {
+        inputBase64,
+        filename: file.name,
+        startSec,
+        endSec,
+        fastCopy,
+        targetFormat: targetFormat ?? null,
+      });
+      return bytesNativeToActionResult(raw);
+    }
+  }
+  const form = new FormData();
+  form.append('file', file);
+  form.append('start_sec', String(startSec));
+  form.append('end_sec', String(endSec));
+  form.append('fast_copy', String(fastCopy));
+  if (targetFormat) form.append('target_format', targetFormat);
+
+  const res = await apiFetch('/api/video/trim', { method: 'POST', body: form });
+  if (!res.ok) throw new Error(await extractErrorMessage(res, 'Cắt video thất bại.'));
+  const data = (await res.json()) as Partial<VideoActionResult>;
+  return { ...data, success: Boolean(data.success), engine: 'cloud' };
+}
+
+export async function extractSubtitlePath(
+  inputPath: string,
+  outputPath: string,
+  subIndex: number,
+  targetFormat: 'srt' | 'vtt' | 'ass',
+): Promise<VideoActionResult> {
+  const raw = await invokeTauri<{
+    output_path: string;
+    filename: string;
+    mime_type?: string;
+    output_size?: number;
+  }>('extract_subtitle_path_native', {
+    inputPath,
+    outputPath,
+    subIndex,
+    targetFormat,
+  });
+  return {
+    success: true,
+    filename: raw.filename,
+    output_path: raw.output_path,
+    size_bytes: raw.output_size,
+    mime_type: raw.mime_type,
+    engine: 'local',
+  };
+}
+
+export async function extractSubtitleFile(
+  file: File,
+  subIndex: number,
+  targetFormat: 'srt' | 'vtt' | 'ass',
+): Promise<VideoActionResult> {
+  if (isTauriDesktop()) {
+    const status = await getAudioEngineStatus().catch(() => null);
+    if (status?.available && (status.source === 'bundled' || status.source === 'system')) {
+      const inputBase64 = await fileToBase64(file);
+      const raw = await invokeTauri<{
+        bytes_base64: string;
+        filename: string;
+        mime_type?: string;
+        output_size?: number;
+      }>('extract_subtitle_bytes_native', {
+        inputBase64,
+        filename: file.name,
+        subIndex,
+        targetFormat,
+      });
+      return bytesNativeToActionResult(raw);
+    }
+  }
+  const form = new FormData();
+  form.append('file', file);
+  form.append('sub_index', String(subIndex));
+  form.append('target_format', targetFormat);
+
+  const res = await apiFetch('/api/video/extract-subtitles', { method: 'POST', body: form });
+  if (!res.ok) throw new Error(await extractErrorMessage(res, 'Trích xuất phụ đề thất bại.'));
+  const data = (await res.json()) as Partial<VideoActionResult>;
+  return { ...data, success: Boolean(data.success), engine: 'cloud' };
+}
