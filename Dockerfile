@@ -16,9 +16,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Install LibreOffice Writer + Vietnamese-friendly fonts for Word -> PDF -> PNG on Linux
+# Install LibreOffice (Writer/Calc/Impress) + Tesseract OCR (vie+eng) + Vietnamese fonts
 RUN apt-get update -y && apt-get install -y --no-install-recommends \
     libreoffice-writer \
+    libreoffice-calc \
+    libreoffice-impress \
+    tesseract-ocr \
+    tesseract-ocr-vie \
+    tesseract-ocr-eng \
     fonts-dejavu \
     fonts-liberation \
     fonts-noto-core \

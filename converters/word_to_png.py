@@ -10,6 +10,7 @@ from typing import List
 import pymupdf
 
 from converters.base import BaseConverter, ConversionResult
+from converters.office_engine import convert_office_to_pdf
 from converters.registry import register_converter
 
 
@@ -108,10 +109,7 @@ class WordToPngConverter(BaseConverter):
         output_images: List[str] = []
 
         try:
-            if platform.system() == "Windows":
-                self._convert_word_to_pdf_windows(input_path, temp_pdf)
-            else:
-                self._convert_word_to_pdf_libreoffice(input_path, temp_pdf)
+            convert_office_to_pdf(input_path, temp_pdf)
         except Exception as e:
             engine = "MS Word" if platform.system() == "Windows" else "LibreOffice"
             return ConversionResult(
