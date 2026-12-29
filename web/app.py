@@ -37,6 +37,7 @@ from backend.schemas import PlanOut, UsageOut, UserCreate, UserRead, UserUpdate
 from converters import registry, ConversionResult
 from converters import audio_engine
 from converters import audio_converters
+from converters import video_converters
 from converters import document_converters
 from converters import google_docs as gdoc_converter
 from converters import pdf_ocr
@@ -1366,6 +1367,20 @@ async def preview_image(filepath: str):
         media_type = "audio/aiff"
     elif ext == ".amr":
         media_type = "audio/amr"
+    elif ext == ".mp4":
+        media_type = "video/mp4"
+    elif ext == ".webm":
+        media_type = "video/webm"
+    elif ext == ".mov":
+        media_type = "video/quicktime"
+    elif ext == ".mkv":
+        media_type = "video/x-matroska"
+    elif ext == ".gif":
+        media_type = "image/gif"
+    elif ext == ".srt":
+        media_type = "text/plain; charset=utf-8"
+    elif ext == ".vtt":
+        media_type = "text/vtt; charset=utf-8"
 
     return FileResponse(str(target_path), media_type=media_type)
 
@@ -1666,6 +1681,285 @@ async def merge_audio_endpoint(
                     p.unlink()
                 except Exception:
                     pass
+
+
+@app.get("/api/video/formats")
+async def get_video_formats():
+    """Trả về danh sách định dạng video hỗ trợ và trạng thái FFmpeg."""
+    return {
+        "success": True,
+        "formats": video_converters.VIDEO_OUTPUT_FORMATS,
+        "video_extensions": sorted(video_converters.SUPPORTED_VIDEO_EXTENSIONS),
+        "subtitle_formats": list(video_converters.SUBTITLE_OUTPUT_FORMATS.keys()),
+        "ffmpeg_available": bool(audio_engine.find_ffmpeg()),
+    }
+
+
+@app.post("/api/video/probe")
+async def video_probe_endpoint(
+    request: Request,
+    file: UploadFile = File(...),
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Phân tích thông số video (kích thước, fps, codec, kênh âm thanh, phụ đề)."""
+    if not file:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Chưa có tệp nào."})
+
+    await check_and_log_cloud_quota(
+        session, user, request, tool_id="video_probe", file_count=1, total_bytes=getattr(file, "size", 0) or 0
+    )
+
+    batch_id = uuid.uuid4().hex[:10]
+    suffix = Path(file.filename or "video.mp4").suffix.lower() or ".mp4"
+    temp_path = UPLOADS_DIR / f"video_{batch_id}{suffix}"
+    try:
+        with open(temp_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer, length=1024 * 1024)
+        info = await run_in_threadpool(audio_engine.probe_media, temp_path)
+        return {"success": True, "info": info}
+    except Exception as exc:
+        return JSONResponse(status_code=400, content={"success": False, "error": str(exc)})
+    finally:
+        if temp_path.exists():
+            try:
+                temp_path.unlink()
+            except Exception:
+                pass
+
+
+@app.post("/api/video/convert")
+async def video_convert_endpoint(
+    request: Request,
+    file: UploadFile = File(...),
+    target_format: str = Form("mp4"),
+    vcodec: str = Form("auto"),
+    resolution_height: Optional[int] = Form(None),
+    fps: Optional[int] = Form(None),
+    crf: Optional[int] = Form(23),
+    target_mb: Optional[float] = Form(None),
+    mute_audio: bool = Form(False),
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Chuyển đổi và nén video (CRF hoặc Target MB)."""
+    if not file:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Chưa có tệp nào."})
+
+    await check_and_log_cloud_quota(
+        session, user, request, tool_id="video_convert", file_count=1, total_bytes=getattr(file, "size", 0) or 0
+    )
+
+    batch_id = uuid.uuid4().hex[:10]
+    original_name = file.filename or "video.mp4"
+    suffix = Path(original_name).suffix.lower() or ".mp4"
+    temp_path = UPLOADS_DIR / f"video_{batch_id}{suffix}"
+    try:
+        with open(temp_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer, length=1024 * 1024)
+
+        res: ConversionResult = await run_in_threadpool(
+            video_converters.convert_video,
+            input_path=temp_path,
+            output_dir=OUTPUT_DIR,
+            target_format=target_format,
+            vcodec=vcodec,
+            resolution_height=resolution_height,
+            fps=fps,
+            crf=crf,
+            target_mb=target_mb,
+            mute_audio=mute_audio,
+            original_filename=original_name,
+            batch_prefix=batch_id,
+        )
+        if not res.success:
+            return JSONResponse(status_code=400, content={"success": False, "error": res.error})
+
+        extra = res.extra_data or {}
+        rel_path = extra.get("relative_path", "")
+        if rel_path:
+            batch_store[batch_id] = [(OUTPUT_DIR / rel_path, extra.get("filename", Path(rel_path).name))]
+
+        return {"success": True, "batch_id": batch_id, "message": res.message, **extra}
+    except Exception as exc:
+        return JSONResponse(status_code=400, content={"success": False, "error": str(exc)})
+    finally:
+        if temp_path.exists():
+            try:
+                temp_path.unlink()
+            except Exception:
+                pass
+
+
+@app.post("/api/video/to-gif")
+async def video_to_gif_endpoint(
+    request: Request,
+    file: UploadFile = File(...),
+    output_format: str = Form("gif"),
+    fps: int = Form(12),
+    width: int = Form(480),
+    start_sec: float = Form(0.0),
+    end_sec: Optional[float] = Form(None),
+    quality: int = Form(75),
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Chuyển đổi video sang ảnh GIF (palettegen) hoặc Animated WebP."""
+    if not file:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Chưa có tệp nào."})
+
+    await check_and_log_cloud_quota(
+        session, user, request, tool_id="video_to_gif", file_count=1, total_bytes=getattr(file, "size", 0) or 0
+    )
+
+    batch_id = uuid.uuid4().hex[:10]
+    original_name = file.filename or "video.mp4"
+    suffix = Path(original_name).suffix.lower() or ".mp4"
+    temp_path = UPLOADS_DIR / f"video_{batch_id}{suffix}"
+    try:
+        with open(temp_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer, length=1024 * 1024)
+
+        res: ConversionResult = await run_in_threadpool(
+            video_converters.video_to_gif_or_webp,
+            input_path=temp_path,
+            output_dir=OUTPUT_DIR,
+            output_format=output_format,
+            fps=fps,
+            width=width,
+            start_sec=start_sec,
+            end_sec=end_sec,
+            quality=quality,
+            original_filename=original_name,
+            batch_prefix=batch_id,
+        )
+        if not res.success:
+            return JSONResponse(status_code=400, content={"success": False, "error": res.error})
+
+        extra = res.extra_data or {}
+        rel_path = extra.get("relative_path", "")
+        if rel_path:
+            batch_store[batch_id] = [(OUTPUT_DIR / rel_path, extra.get("filename", Path(rel_path).name))]
+
+        return {"success": True, "batch_id": batch_id, "message": res.message, **extra}
+    except Exception as exc:
+        return JSONResponse(status_code=400, content={"success": False, "error": str(exc)})
+    finally:
+        if temp_path.exists():
+            try:
+                temp_path.unlink()
+            except Exception:
+                pass
+
+
+@app.post("/api/video/trim")
+async def video_trim_endpoint(
+    request: Request,
+    file: UploadFile = File(...),
+    start_sec: float = Form(...),
+    end_sec: float = Form(...),
+    fast_copy: bool = Form(True),
+    target_format: Optional[str] = Form(None),
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Cắt video theo khoảng thời gian (fast copy hoặc re-encode)."""
+    if not file:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Chưa có tệp nào."})
+
+    await check_and_log_cloud_quota(
+        session, user, request, tool_id="video_trim", file_count=1, total_bytes=getattr(file, "size", 0) or 0
+    )
+
+    batch_id = uuid.uuid4().hex[:10]
+    original_name = file.filename or "video.mp4"
+    suffix = Path(original_name).suffix.lower() or ".mp4"
+    temp_path = UPLOADS_DIR / f"video_{batch_id}{suffix}"
+    try:
+        with open(temp_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer, length=1024 * 1024)
+
+        res: ConversionResult = await run_in_threadpool(
+            video_converters.trim_video,
+            input_path=temp_path,
+            output_dir=OUTPUT_DIR,
+            start_sec=start_sec,
+            end_sec=end_sec,
+            fast_copy=fast_copy,
+            target_format=target_format,
+            original_filename=original_name,
+            batch_prefix=batch_id,
+        )
+        if not res.success:
+            return JSONResponse(status_code=400, content={"success": False, "error": res.error})
+
+        extra = res.extra_data or {}
+        rel_path = extra.get("relative_path", "")
+        if rel_path:
+            batch_store[batch_id] = [(OUTPUT_DIR / rel_path, extra.get("filename", Path(rel_path).name))]
+
+        return {"success": True, "batch_id": batch_id, "message": res.message, **extra}
+    except Exception as exc:
+        return JSONResponse(status_code=400, content={"success": False, "error": str(exc)})
+    finally:
+        if temp_path.exists():
+            try:
+                temp_path.unlink()
+            except Exception:
+                pass
+
+
+@app.post("/api/video/extract-subtitles")
+async def video_extract_subtitles_endpoint(
+    request: Request,
+    file: UploadFile = File(...),
+    sub_index: int = Form(0),
+    target_format: str = Form("srt"),
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Trích xuất phụ đề văn bản (SRT, VTT, ASS) từ video."""
+    if not file:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Chưa có tệp nào."})
+
+    await check_and_log_cloud_quota(
+        session, user, request, tool_id="video_extract_subtitles", file_count=1, total_bytes=getattr(file, "size", 0) or 0
+    )
+
+    batch_id = uuid.uuid4().hex[:10]
+    original_name = file.filename or "video.mkv"
+    suffix = Path(original_name).suffix.lower() or ".mkv"
+    temp_path = UPLOADS_DIR / f"video_{batch_id}{suffix}"
+    try:
+        with open(temp_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer, length=1024 * 1024)
+
+        res: ConversionResult = await run_in_threadpool(
+            video_converters.extract_subtitle,
+            input_path=temp_path,
+            output_dir=OUTPUT_DIR,
+            sub_index=sub_index,
+            target_format=target_format,
+            original_filename=original_name,
+            batch_prefix=batch_id,
+        )
+        if not res.success:
+            return JSONResponse(status_code=400, content={"success": False, "error": res.error})
+
+        extra = res.extra_data or {}
+        rel_path = extra.get("relative_path", "")
+        if rel_path:
+            batch_store[batch_id] = [(OUTPUT_DIR / rel_path, extra.get("filename", Path(rel_path).name))]
+
+        return {"success": True, "batch_id": batch_id, "message": res.message, **extra}
+    except Exception as exc:
+        return JSONResponse(status_code=400, content={"success": False, "error": str(exc)})
+    finally:
+        if temp_path.exists():
+            try:
+                temp_path.unlink()
+            except Exception:
+                pass
 
 
 @app.get("/api/download-batch-zip/{batch_id}")
