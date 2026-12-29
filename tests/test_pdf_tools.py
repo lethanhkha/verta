@@ -118,3 +118,160 @@ def test_pdf_tools_api_endpoints():
         )
         assert r_i2p.status_code == 200
         assert r_i2p.json()["page_count"] == 1
+
+
+def test_render_pdf_thumbnails(tmp_path: Path):
+    src = tmp_path / "album.pdf"
+    src.write_bytes(_make_pdf_bytes(3, "Thumb"))
+
+    res = pdf_tools.render_pdf_thumbnails(src, tmp_path, batch_prefix="th", max_pages=2)
+    assert res.success is True
+    data = res.extra_data
+    assert data["total_pages"] == 3
+    assert data["rendered_pages"] == 2
+    assert data["truncated"] is True
+    assert data["folder_name"] == "pdf_thumb_th"
+    assert len(data["pages"]) == 2
+    first = data["pages"][0]
+    assert first["page"] == 1
+    assert first["filename"] == "page_001.jpg"
+    assert first["relative_path"] == "pdf_thumb_th/page_001.jpg"
+    assert first["preview_url"] == "/api/preview/pdf_thumb_th/page_001.jpg"
+    assert first["width"] > 0 and first["height"] > 0
+    assert first["rotation"] == 0
+    assert (tmp_path / "pdf_thumb_th" / "page_001.jpg").exists()
+
+
+def test_organize_pdf_reorder_rotate_delete(tmp_path: Path):
+    src = tmp_path / "three.pdf"
+    src.write_bytes(_make_pdf_bytes(3, "Page"))
+
+    res = pdf_tools.organize_pdf_pages(
+        src,
+        tmp_path,
+        page_specs=[{"page": 3, "rotate": 90}, {"page": 1, "rotate": 0}],
+        output_name="organized.pdf",
+        batch_prefix="org",
+    )
+    assert res.success is True
+    assert res.extra_data["page_count"] == 2
+    out_path = Path(res.output_files[0])
+    assert out_path.exists()
+    doc = fitz.open(str(out_path))
+    try:
+        assert doc.page_count == 2
+        assert doc[0].rotation == 90
+        assert doc[1].rotation == 0
+        assert "Page 3" in doc[0].get_text()
+        assert "Page 1" in doc[1].get_text()
+    finally:
+        doc.close()
+
+
+def test_organize_pdf_rejects_empty_or_oob(tmp_path: Path):
+    src = tmp_path / "two.pdf"
+    src.write_bytes(_make_pdf_bytes(2, "Page"))
+
+    empty_res = pdf_tools.organize_pdf_pages(src, tmp_path, page_specs=[])
+    assert empty_res.success is False
+    assert "trống" in (empty_res.error or "").lower()
+
+    zero_res = pdf_tools.organize_pdf_pages(src, tmp_path, page_specs=[{"page": 0, "rotate": 0}])
+    assert zero_res.success is False
+    assert zero_res.error
+
+    oob_res = pdf_tools.organize_pdf_pages(src, tmp_path, page_specs=[{"page": 3, "rotate": 0}])
+    assert oob_res.success is False
+    assert oob_res.error
+
+
+def test_watermark_pdf_vietnamese_and_page_numbers(tmp_path: Path):
+    src = tmp_path / "viet.pdf"
+    src.write_bytes(_make_pdf_bytes(2, "Watermark"))
+
+    res = pdf_tools.watermark_pdf(
+        src,
+        tmp_path,
+        text="Tài liệu mật — Nội bộ",
+        position="center",
+        opacity=0.3,
+        font_size=30,
+        angle=45,
+        color_hex="#8B5CF6",
+        add_page_numbers=True,
+        page_number_position="bottom-center",
+        original_filename="viet.pdf",
+        batch_prefix="wm",
+    )
+    assert res.success is True
+    assert res.extra_data["page_count"] == 2
+    out_path = Path(res.output_files[0])
+    assert out_path.exists()
+    doc = fitz.open(str(out_path))
+    try:
+        assert doc.page_count == 2
+        assert not doc.needs_pass
+        text1 = doc[0].get_text()
+        text2 = doc[1].get_text()
+        assert "1/2" in text1
+        assert "2/2" in text2
+        assert "Tài liệu mật" in text1.replace("\xa0", " ")
+    finally:
+        doc.close()
+
+
+def test_protect_pdf_aes256(tmp_path: Path):
+    src = tmp_path / "secret.pdf"
+    src.write_bytes(_make_pdf_bytes(2, "Secret"))
+
+    res = pdf_tools.protect_pdf(
+        src,
+        tmp_path,
+        user_password="verta123",
+        allow_print=True,
+        allow_copy=False,
+        original_filename="secret.pdf",
+        batch_prefix="prot",
+    )
+    assert res.success is True
+    assert res.extra_data["page_count"] == 2
+    out_path = Path(res.output_files[0])
+    assert out_path.exists()
+
+    enc_doc = fitz.open(str(out_path))
+    try:
+        assert bool(enc_doc.needs_pass) is True
+        assert enc_doc.authenticate("wrong-password") == 0
+    finally:
+        enc_doc.close()
+
+    enc_doc2 = fitz.open(str(out_path))
+    try:
+        assert enc_doc2.authenticate("verta123") > 0
+        assert enc_doc2.page_count == 2
+        assert "Secret 1" in enc_doc2[0].get_text()
+    finally:
+        enc_doc2.close()
+
+
+def test_encrypted_pdf_rejected_gracefully(tmp_path: Path):
+    src = tmp_path / "plain.pdf"
+    src.write_bytes(_make_pdf_bytes(2, "Locked"))
+    prot = pdf_tools.protect_pdf(src, tmp_path, user_password="pw12345", original_filename="plain.pdf")
+    assert prot.success is True
+    enc_path = Path(prot.output_files[0])
+    expected_error = "PDF đang bị khóa mật khẩu, vui lòng dùng công cụ Mở khóa PDF trước."
+
+    r_thumb = pdf_tools.render_pdf_thumbnails(enc_path, tmp_path, batch_prefix="enc")
+    assert r_thumb.success is False
+    assert r_thumb.error == expected_error
+
+    r_org = pdf_tools.organize_pdf_pages(
+        enc_path, tmp_path, page_specs=[{"page": 1, "rotate": 0}], output_name="enc_org.pdf"
+    )
+    assert r_org.success is False
+    assert r_org.error == expected_error
+
+    r_wm = pdf_tools.watermark_pdf(enc_path, tmp_path, text="Mật", add_page_numbers=True)
+    assert r_wm.success is False
+    assert r_wm.error == expected_error
