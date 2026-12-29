@@ -2,6 +2,33 @@
 
 Tất cả các thay đổi đáng chú ý của dự án **Verta** được ghi nhận theo chuẩn [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-29 — Document & PDF Mastery
+
+### Tính năng mới
+- **Document Hub (Office, Bảng tính & Markdown/HTML):**
+  - Chuyển đổi đa định dạng qua `converters/office_engine.py` & `converters/document_converters.py`:
+    - `DOCX / DOC / RTF / ODT` → `PDF`, `PNG`
+    - `XLSX / XLS / ODS` → `PDF`, `PNG`, `CSV` (UTF-8 BOM cho Excel Việt Nam), `JSON`
+    - `CSV` → `XLSX`, `JSON`, `PDF`
+    - `PPTX / PPT / ODP` → `PDF`, `PNG`
+    - `MD` → `PDF`, `HTML`, `DOCX`
+    - `HTML / HTM` → `PDF`, `TXT`
+    - `TXT` → `PDF`, `DOCX`
+  - Hỗ trợ hiển thị tiếng Việt Unicode chuẩn trên PDF xuất từ Markdown/HTML/CSV/TXT.
+  - Thêm endpoint `GET /api/documents/formats` và `POST /api/documents/convert` (có kiểm soát quota và tải `.ZIP` cho đầu ra nhiều trang).
+- **PDF Studio Pro:**
+  - **Sắp xếp & Xoay trang trực quan:** tạo thumbnail từng trang (`/api/pdf/thumbnails`), di chuyển trái/phải, xoay 90°, xóa trang (`/api/pdf/organize`).
+  - **Watermark & Đánh số trang tiếng Việt:** font TrueType Unicode không vỡ dấu, tùy chỉnh vị trí (`center`, góc, `tile`), góc xoay, độ mờ, màu và đánh số `Trang 1/N` (`/api/pdf/watermark`).
+  - **Khóa mật khẩu AES-256:** đặt mật khẩu mở file, mật khẩu chủ tùy chọn và phân quyền In / Sao chép (`/api/pdf/protect`).
+  - **OCR PDF (Tiếng Việt + Anh):** nhận dạng ảnh scan qua Tesseract (`vie+eng`, `vie`, `eng`) xuất **Searchable PDF**, **DOCX**, hoặc **TXT** (`/api/pdf/ocr`).
+  - **So sánh 2 PDF:** tính tỷ lệ tương đồng (`%`), đếm trang giữ nguyên/sửa/thêm/xóa, xem unified diff trực tiếp từng trang và tải báo cáo `.html` standalone (`/api/pdf/compare`).
+- **Giao diện Obsidian Studio:**
+  - Bổ sung mục **Tài liệu & Office** (`DocumentHubPanel.tsx`) trên Sidebar và nâng cấp **PDF Studio** (`PdfToolkitPanel.tsx`) lên 8 tab gọn gàng, bảo toàn 6 công cụ độc bản hiện có.
+
+### Hạ tầng & Docker
+- Bổ sung `libreoffice-calc`, `libreoffice-impress`, `tesseract-ocr`, `tesseract-ocr-vie`, `tesseract-ocr-eng` vào `Dockerfile`.
+- Thêm `openpyxl>=3.1.2` và `markdown>=3.6` vào `requirements.txt`.
+
 ## [0.2.0] - 2026-12-28 — Image Pro (Local-First)
 
 ### Tính năng mới
