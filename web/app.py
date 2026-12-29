@@ -35,6 +35,7 @@ from backend.quota import (
 )
 from backend.schemas import PlanOut, UsageOut, UserCreate, UserRead, UserUpdate
 from converters import registry, ConversionResult
+from converters import document_converters
 from converters import google_docs as gdoc_converter
 from converters import pdf_splitter
 from converters import pdf_tools
@@ -710,6 +711,79 @@ async def unlock_pdf_endpoint(
         "has_outputs": len(batch_all_output_files) > 0,
         "results": results,
     }
+
+
+@app.get("/api/documents/formats")
+async def get_document_formats():
+    """Trả về ma trận định dạng nguồn -> đích hỗ trợ cho Document Hub."""
+    return {"success": True, "matrix": document_converters.DOCUMENT_FORMAT_MATRIX}
+
+
+@app.post("/api/documents/convert")
+async def convert_document_endpoint(
+    request: Request,
+    file: UploadFile = File(...),
+    target_format: str = Form("pdf"),
+    dpi: int = Form(150),
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Chuyển đổi đa định dạng Office, Spreadsheet, Markdown, HTML, TXT."""
+    if not file:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Chưa có tệp nào."})
+
+    await check_and_log_cloud_quota(
+        session,
+        user,
+        request,
+        tool_id="document_convert",
+        file_count=1,
+        total_bytes=getattr(file, "size", 0) or 0,
+    )
+
+    batch_id = uuid.uuid4().hex[:10]
+    original_name = file.filename or "document"
+    suffix = Path(original_name).suffix.lower() or ".txt"
+    temp_path = UPLOADS_DIR / f"doc_{batch_id}{suffix}"
+    try:
+        with open(temp_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer, length=1024 * 1024)
+
+        res: ConversionResult = await run_in_threadpool(
+            document_converters.convert_document,
+            input_path=temp_path,
+            output_dir=OUTPUT_DIR,
+            target_format=target_format,
+            dpi=dpi,
+            original_filename=original_name,
+            batch_prefix=batch_id,
+        )
+        if not res.success:
+            return JSONResponse(status_code=400, content={"success": False, "error": res.error})
+
+        items = res.extra_data.get("items") or []
+        if items:
+            batch_store[batch_id] = [
+                (OUTPUT_DIR / item["relative_path"], item["filename"]) for item in items
+            ]
+        elif res.extra_data.get("relative_path") and res.extra_data.get("filename"):
+            batch_store[batch_id] = [
+                (OUTPUT_DIR / res.extra_data["relative_path"], res.extra_data["filename"])
+            ]
+
+        return {
+            "success": True,
+            "batch_id": batch_id,
+            "message": res.message,
+            "has_outputs": bool(items or res.extra_data.get("relative_path")),
+            **res.extra_data,
+        }
+    finally:
+        if temp_path.exists():
+            try:
+                temp_path.unlink()
+            except Exception:
+                pass
 
 
 @app.post("/api/pdf/merge")
