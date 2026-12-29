@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
   Cloud,
   Cpu,
+  DownloadCloud,
   Menu,
+  RefreshCw,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -17,16 +19,26 @@ import { PdfToolkitPanel } from './components/PdfToolkitPanel';
 import { PdfUnlockPanel } from './components/PdfUnlockPanel';
 import { SidebarRail, type WorkspaceToolId } from './components/SidebarRail';
 import { SmartConvertPanel } from './components/SmartConvertPanel';
+import { UpdateModal } from './components/UpdateModal';
 import {
+  APP_VERSION,
+  checkDesktopUpdate,
+  checkWebVersionDrift,
   detectRuntime,
   fetchPlans,
   fetchUsage,
+  getDesktopUpdateProgress,
+  installDesktopUpdate,
   isTauriDesktop,
   logoutCookie,
   type PlanInfo,
   type RuntimeStatus,
+  type UpdateCheckResult,
+  type UpdateProgressInfo,
   type UsageInfo,
 } from './lib/engineClient';
+
+const SKIPPED_UPDATE_KEY = 'verta_skipped_update_version';
 
 export default function App() {
   const [activeTool, setActiveTool] = useState<WorkspaceToolId>('auto');
@@ -39,6 +51,15 @@ export default function App() {
   const [runtime, setRuntime] = useState<RuntimeStatus | null>(null);
   const [usage, setUsage] = useState<UsageInfo | null>(null);
   const [plans, setPlans] = useState<PlanInfo[]>([]);
+
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgressInfo | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const [webUpdateVersion, setWebUpdateVersion] = useState<string | null>(null);
+  const updateProgressTimerRef = useRef<number | null>(null);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -75,6 +96,151 @@ export default function App() {
   const isLocal = isDesktopApp || runtime?.mode === 'local-agent';
   const proPlan = plans.find((p) => p.code === 'pro');
 
+  // Desktop: silent auto-check 3 seconds after mount
+  useEffect(() => {
+    if (!isDesktopApp) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void checkDesktopUpdate()
+        .then((res) => {
+          if (!active) return;
+          if (res.available) {
+            setUpdateInfo(res);
+            let skipped: string | null = null;
+            try {
+              skipped = window.localStorage.getItem(SKIPPED_UPDATE_KEY);
+            } catch {
+              skipped = null;
+            }
+            if (skipped !== res.latest_version) {
+              setUpdateModalOpen(true);
+            }
+          }
+        })
+        .catch(() => {
+          // Silent auto-check failure
+        });
+    }, 3000);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [isDesktopApp]);
+
+  // Web: check version drift 5s after mount, every 15 minutes, and on visibility change
+  useEffect(() => {
+    if (isDesktopApp) return;
+    let active = true;
+    const runDriftCheck = () => {
+      void checkWebVersionDrift()
+        .then((res) => {
+          if (!active) return;
+          if (res.hasNewVersion && res.serverVersion) {
+            setWebUpdateVersion(res.serverVersion);
+          }
+        })
+        .catch(() => {
+          // Ignore drift check failure
+        });
+    };
+
+    const initialTimer = window.setTimeout(runDriftCheck, 5000);
+    const interval = window.setInterval(runDriftCheck, 15 * 60 * 1000);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        runDriftCheck();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      active = false;
+      window.clearTimeout(initialTimer);
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [isDesktopApp]);
+
+  // Cleanup update progress polling interval on unmount
+  useEffect(() => {
+    return () => {
+      if (updateProgressTimerRef.current !== null) {
+        window.clearInterval(updateProgressTimerRef.current);
+        updateProgressTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleManualCheckUpdate = async () => {
+    if (checkingUpdate) return;
+    setCheckingUpdate(true);
+    try {
+      const res = await checkDesktopUpdate();
+      if (res.available) {
+        setUpdateInfo(res);
+        setUpdateError(null);
+        setUpdateModalOpen(true);
+      } else {
+        showToast(`Verta đang ở phiên bản mới nhất (v${res.current_version}).`);
+      }
+    } catch {
+      showToast('Không thể kiểm tra cập nhật lúc này.');
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleSkipUpdateVersion = (version: string) => {
+    try {
+      window.localStorage.setItem(SKIPPED_UPDATE_KEY, version);
+    } catch {
+      // Ignore storage access error
+    }
+    setUpdateModalOpen(false);
+    showToast(`Đã bỏ qua thông báo tự động cho v${version}.`);
+  };
+
+  const handleStartUpdateInstall = async () => {
+    if (installingUpdate) return;
+    setInstallingUpdate(true);
+    setUpdateError(null);
+    setUpdateProgress({
+      status: 'downloading',
+      downloaded_bytes: 0,
+      total_bytes: null,
+      percent: 0,
+      error: null,
+    });
+
+    if (updateProgressTimerRef.current !== null) {
+      window.clearInterval(updateProgressTimerRef.current);
+    }
+    updateProgressTimerRef.current = window.setInterval(() => {
+      void getDesktopUpdateProgress()
+        .then((info) => {
+          setUpdateProgress(info);
+        })
+        .catch(() => {
+          // Ignore polling errors
+        });
+    }, 250);
+
+    try {
+      await installDesktopUpdate();
+    } catch (err) {
+      if (updateProgressTimerRef.current !== null) {
+        window.clearInterval(updateProgressTimerRef.current);
+        updateProgressTimerRef.current = null;
+      }
+      setUpdateError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Không thể cài đặt bản cập nhật lúc này.',
+      );
+      setInstallingUpdate(false);
+    }
+  };
+
   const handleLogout = async () => {
     try {
       await logoutCookie();
@@ -102,6 +268,10 @@ export default function App() {
         onLogout={handleLogout}
         onOpenProInfo={() => setProOpen(true)}
         isDesktopApp={isDesktopApp}
+        appVersion={APP_VERSION}
+        updateAvailableVersion={updateInfo?.available ? updateInfo.latest_version : null}
+        checkingUpdate={checkingUpdate}
+        onCheckUpdate={() => void handleManualCheckUpdate()}
       />
 
       <main className="flex-1 flex flex-col min-w-0">
@@ -137,16 +307,40 @@ export default function App() {
             )}
           </div>
 
-          {!isDesktopApp && (
-            <a
-              href="/classic"
-              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium text-[#CBD5E1] bg-white/[0.04] border border-white/[0.08] hover:bg-white/[0.08] hover:text-[#F8FAFC] transition-colors whitespace-nowrap"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Quay lại bản cổ điển</span>
-              <span className="sm:hidden">Bản cũ</span>
-            </a>
-          )}
+          <div className="flex items-center gap-2 shrink-0">
+            {isDesktopApp && updateInfo?.available && (
+              <button
+                type="button"
+                onClick={() => setUpdateModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-[#8B5CF6]/15 text-[#C4B5FD] border border-[#8B5CF6]/35 hover:bg-[#8B5CF6]/25 transition-colors whitespace-nowrap"
+              >
+                <DownloadCloud className="h-3.5 w-3.5" />
+                <span>Cập nhật v{updateInfo.latest_version}</span>
+              </button>
+            )}
+
+            {!isDesktopApp && webUpdateVersion && (
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-[#10B981]/12 text-[#6EE7B7] border border-[#10B981]/30 hover:bg-[#10B981]/20 transition-colors whitespace-nowrap"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>Có bản Web mới (v{webUpdateVersion}) — Tải lại</span>
+              </button>
+            )}
+
+            {!isDesktopApp && (
+              <a
+                href="/classic"
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium text-[#CBD5E1] bg-white/[0.04] border border-white/[0.08] hover:bg-white/[0.08] hover:text-[#F8FAFC] transition-colors whitespace-nowrap"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Quay lại bản cổ điển</span>
+                <span className="sm:hidden">Bản cũ</span>
+              </a>
+            )}
+          </div>
         </header>
 
         {/* Workspace Canvas */}
@@ -282,6 +476,17 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <UpdateModal
+        isOpen={updateModalOpen}
+        updateInfo={updateInfo}
+        progress={updateProgress}
+        installing={installingUpdate}
+        error={updateError}
+        onClose={() => setUpdateModalOpen(false)}
+        onSkipVersion={handleSkipUpdateVersion}
+        onStartInstall={() => void handleStartUpdateInstall()}
+      />
 
       {/* Toast Notification */}
       {toast && (

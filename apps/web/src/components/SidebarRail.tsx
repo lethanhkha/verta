@@ -10,6 +10,7 @@ import {
   LogIn,
   LogOut,
   MonitorDown,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
   X,
@@ -59,6 +60,10 @@ interface SidebarRailProps {
   onLogout: () => void;
   onOpenProInfo: () => void;
   isDesktopApp?: boolean;
+  appVersion?: string;
+  updateAvailableVersion?: string | null;
+  checkingUpdate?: boolean;
+  onCheckUpdate?: () => void;
 }
 
 export function SidebarRail({
@@ -71,6 +76,10 @@ export function SidebarRail({
   onLogout,
   onOpenProInfo,
   isDesktopApp = false,
+  appVersion,
+  updateAvailableVersion,
+  checkingUpdate = false,
+  onCheckUpdate,
 }: SidebarRailProps) {
   const isAdmin = usage?.plan_tier === 'admin';
   const isUnlimited = isAdmin || (usage !== null && usage.daily_limit === 0);
@@ -236,6 +245,35 @@ export function SidebarRail({
               <MonitorDown className="h-3.5 w-3.5 shrink-0" />
               <span>Tải Verta Desktop (Windows)</span>
             </a>
+          )}
+
+          {isDesktopApp && (
+            <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/[0.06]">
+              <span className="text-[11px] text-[#94A3B8] tabular-nums whitespace-nowrap">
+                Verta v{appVersion ?? '0.3.0'}
+              </span>
+              <button
+                type="button"
+                onClick={onCheckUpdate}
+                disabled={checkingUpdate}
+                className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] font-medium transition-colors disabled:cursor-wait ${
+                  updateAvailableVersion
+                    ? 'bg-[#8B5CF6]/15 text-[#C4B5FD] border border-[#8B5CF6]/30 hover:bg-[#8B5CF6]/20'
+                    : 'text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-white/[0.05]'
+                }`}
+              >
+                <RefreshCw
+                  className={`h-3 w-3 shrink-0 ${checkingUpdate ? 'animate-spin' : ''}`}
+                />
+                <span className="whitespace-nowrap">
+                  {updateAvailableVersion
+                    ? `Có bản v${updateAvailableVersion}`
+                    : checkingUpdate
+                      ? 'Đang kiểm tra…'
+                      : 'Kiểm tra cập nhật'}
+                </span>
+              </button>
+            </div>
           )}
         </div>
       </div>
