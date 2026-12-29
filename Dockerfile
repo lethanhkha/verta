@@ -25,6 +25,7 @@ RUN apt-get update -y && apt-get install -y --no-install-recommends \
     tesseract-ocr-vie \
     tesseract-ocr-eng \
     ffmpeg \
+    libavcodec-extra \
     fonts-dejavu \
     fonts-liberation \
     fonts-noto-core \

@@ -72,7 +72,14 @@ def test_convert_formats(work_dir: Path):
     src = _make_sine(work_dir / "sine.wav")
     out_dir = work_dir / "out"
 
-    for fmt in ("mp3", "flac", "m4a", "ogg", "opus", "wav", "aiff", "amr"):
+    import subprocess
+    ffmpeg = audio_engine.find_ffmpeg()
+    encoders_out = subprocess.check_output([ffmpeg, "-hide_banner", "-encoders"], text=True, stderr=subprocess.DEVNULL)
+    formats = ["mp3", "flac", "m4a", "ogg", "opus", "wav", "aiff"]
+    if "libopencore_amrnb" in encoders_out:
+        formats.append("amr")
+
+    for fmt in formats:
         res = audio_converters.convert_audio(
             src, out_dir, target_format=fmt, batch_prefix="b"
         )
@@ -160,70 +167,69 @@ def test_merge_audios_mixed_formats(work_dir: Path):
 
 def test_audio_api_endpoints(work_dir: Path):
     src = _make_sine(work_dir / "api_sine.wav")
-    client = TestClient(app)
+    with TestClient(app) as client:
+        r_formats = client.get("/api/audio/formats")
+        assert r_formats.status_code == 200
+        data = r_formats.json()
+        assert data["success"] is True
+        assert "mp3" in data["formats"]
+        assert ".mp3" in data["audio_extensions"]
+        assert ".mp4" in data["video_extensions"]
+        assert data["ffmpeg_available"] is True
 
-    r_formats = client.get("/api/audio/formats")
-    assert r_formats.status_code == 200
-    data = r_formats.json()
-    assert data["success"] is True
-    assert "mp3" in data["formats"]
-    assert ".mp3" in data["audio_extensions"]
-    assert ".mp4" in data["video_extensions"]
-    assert data["ffmpeg_available"] is True
+        with open(src, "rb") as f:
+            r_probe = client.post("/api/audio/probe", files={"file": ("api_sine.wav", f, "audio/wav")})
+        assert r_probe.status_code == 200
+        probe_data = r_probe.json()
+        assert probe_data["success"] is True
+        assert probe_data["info"]["has_audio"] is True
+        assert probe_data["info"]["duration"] > 0.5
 
-    with open(src, "rb") as f:
-        r_probe = client.post("/api/audio/probe", files={"file": ("api_sine.wav", f, "audio/wav")})
-    assert r_probe.status_code == 200
-    probe_data = r_probe.json()
-    assert probe_data["success"] is True
-    assert probe_data["info"]["has_audio"] is True
-    assert probe_data["info"]["duration"] > 0.5
-
-    with open(src, "rb") as f:
-        r_convert = client.post(
-            "/api/audio/convert",
-            data={"target_format": "mp3", "bitrate_kbps": "192"},
-            files={"files": ("api_sine.wav", f, "audio/wav")},
-        )
-    assert r_convert.status_code == 200
-    conv_data = r_convert.json()
-    assert conv_data["success"] is True
-    assert conv_data["success_count"] == 1
-    assert conv_data["error_count"] == 0
-    assert conv_data["has_outputs"] is True
-    assert len(conv_data["results"]) == 1
-    assert conv_data["results"][0]["download_url"].startswith("/api/download/")
-
-    preview = client.get(conv_data["results"][0]["preview_url"])
-    assert preview.status_code == 200
-    assert "audio" in preview.headers.get("content-type", "")
-
-    with open(src, "rb") as f:
-        r_trim = client.post(
-            "/api/audio/trim",
-            data={"start_sec": "0.2", "end_sec": "0.7", "target_format": "mp3"},
-            files={"file": ("api_sine.wav", f, "audio/wav")},
-        )
-    assert r_trim.status_code == 200
-    trim_data = r_trim.json()
-    assert trim_data["success"] is True
-    assert trim_data["size_bytes"] > 0
-    assert trim_data["download_url"].startswith("/api/download/")
-    assert 0.3 <= trim_data["duration"] <= 0.75
-
-    with open(src, "rb") as f1:
-        with open(src, "rb") as f2:
-            r_merge = client.post(
-                "/api/audio/merge",
-                data={"target_format": "mp3", "output_name": "merged_test"},
-                files=[
-                    ("files", ("one.wav", f1, "audio/wav")),
-                    ("files", ("two.wav", f2, "audio/wav")),
-                ],
+        with open(src, "rb") as f:
+            r_convert = client.post(
+                "/api/audio/convert",
+                data={"target_format": "mp3", "bitrate_kbps": "192"},
+                files={"files": ("api_sine.wav", f, "audio/wav")},
             )
-    assert r_merge.status_code == 200
-    merge_data = r_merge.json()
-    assert merge_data["success"] is True
-    assert merge_data["input_count"] == 2
-    assert merge_data["size_bytes"] > 0
-    assert 1.7 <= merge_data["duration"] <= 2.4
+        assert r_convert.status_code == 200
+        conv_data = r_convert.json()
+        assert conv_data["success"] is True
+        assert conv_data["success_count"] == 1
+        assert conv_data["error_count"] == 0
+        assert conv_data["has_outputs"] is True
+        assert len(conv_data["results"]) == 1
+        assert conv_data["results"][0]["download_url"].startswith("/api/download/")
+
+        preview = client.get(conv_data["results"][0]["preview_url"])
+        assert preview.status_code == 200
+        assert "audio" in preview.headers.get("content-type", "")
+
+        with open(src, "rb") as f:
+            r_trim = client.post(
+                "/api/audio/trim",
+                data={"start_sec": "0.2", "end_sec": "0.7", "target_format": "mp3"},
+                files={"file": ("api_sine.wav", f, "audio/wav")},
+            )
+        assert r_trim.status_code == 200
+        trim_data = r_trim.json()
+        assert trim_data["success"] is True
+        assert trim_data["size_bytes"] > 0
+        assert trim_data["download_url"].startswith("/api/download/")
+        assert 0.3 <= trim_data["duration"] <= 0.75
+
+        with open(src, "rb") as f1:
+            with open(src, "rb") as f2:
+                r_merge = client.post(
+                    "/api/audio/merge",
+                    data={"target_format": "mp3", "output_name": "merged_test"},
+                    files=[
+                        ("files", ("one.wav", f1, "audio/wav")),
+                        ("files", ("two.wav", f2, "audio/wav")),
+                    ],
+                )
+        assert r_merge.status_code == 200
+        merge_data = r_merge.json()
+        assert merge_data["success"] is True
+        assert merge_data["input_count"] == 2
+        assert merge_data["size_bytes"] > 0
+        assert 1.7 <= merge_data["duration"] <= 2.4

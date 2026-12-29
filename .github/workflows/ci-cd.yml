@@ -29,7 +29,7 @@ jobs:
           pip install -r requirements.txt pytest httpx
 
       - name: Install ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg libavcodec-extra
 
       - name: Run pytest
         run: pytest
