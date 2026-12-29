@@ -786,6 +786,221 @@ async def convert_document_endpoint(
                 pass
 
 
+@app.post("/api/pdf/thumbnails")
+async def pdf_thumbnails_endpoint(
+    request: Request,
+    file: UploadFile = File(...),
+    max_pages: int = Form(80),
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Tạo thumbnail JPEG nhẹ cho từng trang PDF để sắp xếp/xoay trực quan."""
+    if not file:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Chưa có tệp PDF nào."})
+
+    await check_and_log_cloud_quota(
+        session,
+        user,
+        request,
+        tool_id="pdf_thumbnails",
+        file_count=1,
+        total_bytes=getattr(file, "size", 0) or 0,
+    )
+
+    batch_id = uuid.uuid4().hex[:10]
+    temp_path = UPLOADS_DIR / f"thumb_{batch_id}.pdf"
+    try:
+        with open(temp_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer, length=1024 * 1024)
+
+        res: ConversionResult = await run_in_threadpool(
+            pdf_tools.render_pdf_thumbnails,
+            input_path=temp_path,
+            output_dir=OUTPUT_DIR,
+            batch_prefix=batch_id,
+            max_pages=max_pages,
+        )
+        if not res.success:
+            return JSONResponse(status_code=400, content={"success": False, "error": res.error})
+        return {"success": True, "batch_id": batch_id, "message": res.message, **res.extra_data}
+    finally:
+        if temp_path.exists():
+            try:
+                temp_path.unlink()
+            except Exception:
+                pass
+
+
+@app.post("/api/pdf/organize")
+async def pdf_organize_endpoint(
+    request: Request,
+    file: UploadFile = File(...),
+    operations_json: str = Form("[]"),
+    output_name: str = Form("organized.pdf"),
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Sắp xếp lại, xoay từng trang và xóa trang PDF theo danh sách thao tác."""
+    import json
+
+    if not file:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Chưa có tệp PDF nào."})
+
+    try:
+        page_specs = json.loads(operations_json)
+        if not isinstance(page_specs, list):
+            raise ValueError("operations_json phải là mảng JSON.")
+    except Exception as e:
+        return JSONResponse(status_code=400, content={"success": False, "error": f"Dữ liệu sắp xếp không hợp lệ: {e}"})
+
+    await check_and_log_cloud_quota(
+        session,
+        user,
+        request,
+        tool_id="pdf_organize",
+        file_count=1,
+        total_bytes=getattr(file, "size", 0) or 0,
+    )
+
+    batch_id = uuid.uuid4().hex[:10]
+    temp_path = UPLOADS_DIR / f"org_{batch_id}.pdf"
+    try:
+        with open(temp_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer, length=1024 * 1024)
+
+        res: ConversionResult = await run_in_threadpool(
+            pdf_tools.organize_pdf_pages,
+            input_path=temp_path,
+            output_dir=OUTPUT_DIR,
+            page_specs=page_specs,
+            output_name=output_name,
+            batch_prefix=batch_id,
+        )
+        if not res.success:
+            return JSONResponse(status_code=400, content={"success": False, "error": res.error})
+        return {"success": True, "batch_id": batch_id, "message": res.message, **res.extra_data}
+    finally:
+        if temp_path.exists():
+            try:
+                temp_path.unlink()
+            except Exception:
+                pass
+
+
+@app.post("/api/pdf/watermark")
+async def pdf_watermark_endpoint(
+    request: Request,
+    file: UploadFile = File(...),
+    text: str = Form(""),
+    position: str = Form("center"),
+    opacity: float = Form(0.25),
+    font_size: int = Form(36),
+    angle: int = Form(45),
+    color_hex: str = Form("#8B5CF6"),
+    add_page_numbers: bool = Form(False),
+    page_number_position: str = Form("bottom-center"),
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Chèn watermark tiếng Việt Unicode và/hoặc đánh số trang PDF."""
+    if not file:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Chưa có tệp PDF nào."})
+
+    await check_and_log_cloud_quota(
+        session,
+        user,
+        request,
+        tool_id="pdf_watermark",
+        file_count=1,
+        total_bytes=getattr(file, "size", 0) or 0,
+    )
+
+    batch_id = uuid.uuid4().hex[:10]
+    original_name = file.filename or "document.pdf"
+    temp_path = UPLOADS_DIR / f"wm_{batch_id}.pdf"
+    try:
+        with open(temp_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer, length=1024 * 1024)
+
+        res: ConversionResult = await run_in_threadpool(
+            pdf_tools.watermark_pdf,
+            input_path=temp_path,
+            output_dir=OUTPUT_DIR,
+            text=text,
+            position=position,
+            opacity=opacity,
+            font_size=font_size,
+            angle=angle,
+            color_hex=color_hex,
+            add_page_numbers=add_page_numbers,
+            page_number_position=page_number_position,
+            original_filename=original_name,
+            batch_prefix=batch_id,
+        )
+        if not res.success:
+            return JSONResponse(status_code=400, content={"success": False, "error": res.error})
+        return {"success": True, "batch_id": batch_id, "message": res.message, **res.extra_data}
+    finally:
+        if temp_path.exists():
+            try:
+                temp_path.unlink()
+            except Exception:
+                pass
+
+
+@app.post("/api/pdf/protect")
+async def pdf_protect_endpoint(
+    request: Request,
+    file: UploadFile = File(...),
+    user_password: str = Form(...),
+    owner_password: str = Form(""),
+    allow_print: bool = Form(True),
+    allow_copy: bool = Form(False),
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Khóa mật khẩu bảo vệ tệp PDF bằng mã hóa AES-256."""
+    if not file:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Chưa có tệp PDF nào."})
+
+    await check_and_log_cloud_quota(
+        session,
+        user,
+        request,
+        tool_id="pdf_protect",
+        file_count=1,
+        total_bytes=getattr(file, "size", 0) or 0,
+    )
+
+    batch_id = uuid.uuid4().hex[:10]
+    original_name = file.filename or "document.pdf"
+    temp_path = UPLOADS_DIR / f"prot_{batch_id}.pdf"
+    try:
+        with open(temp_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer, length=1024 * 1024)
+
+        res: ConversionResult = await run_in_threadpool(
+            pdf_tools.protect_pdf,
+            input_path=temp_path,
+            output_dir=OUTPUT_DIR,
+            user_password=user_password,
+            owner_password=owner_password,
+            allow_print=allow_print,
+            allow_copy=allow_copy,
+            original_filename=original_name,
+            batch_prefix=batch_id,
+        )
+        if not res.success:
+            return JSONResponse(status_code=400, content={"success": False, "error": res.error})
+        return {"success": True, "batch_id": batch_id, "message": res.message, **res.extra_data}
+    finally:
+        if temp_path.exists():
+            try:
+                temp_path.unlink()
+            except Exception:
+                pass
+
+
 @app.post("/api/pdf/merge")
 async def merge_pdf_endpoint(
     request: Request,
