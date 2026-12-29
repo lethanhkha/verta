@@ -2,6 +2,21 @@
 
 Tất cả các thay đổi đáng chú ý của dự án **Verta** được ghi nhận theo chuẩn [Semantic Versioning](https://semver.org/).
 
+## [0.3.1] - 2026-12-29 — Auto-Updater & Version Sync
+
+### Tính năng mới
+- **Tự động phát hiện & cập nhật trên Verta Desktop (Tauri v2):**
+  - Tích hợp `tauri-plugin-updater` chính chủ với xác thực chữ ký số Ed25519 và endpoint GitHub Releases `latest.json`.
+  - Bổ sung module Rust `apps/desktop/src-tauri/src/updater.rs` gồm 4 lệnh: `get_desktop_meta`, `check_app_update`, `install_app_update`, `get_update_progress` (chống gọi trùng khi đang tải, nhận diện chế độ Portable).
+  - Giao diện Obsidian Studio mới (`UpdateModal.tsx`): hiển thị phiên bản mới, changelog, thanh tiến trình tải `%`, lưu tùy chọn *"Bỏ qua phiên bản này"*, và callout hướng dẫn riêng cho bản Portable (`.zip`) kèm tùy chọn chuyển sang cài đặt NSIS.
+  - Nút **"Kiểm tra cập nhật"** ở chân Sidebar Desktop và pill **"Cập nhật vX.Y.Z"** trên Top Engine Bar.
+- **Đồng bộ phiên bản Web:**
+  - `GET /api/health` trả thêm trường `"version"` đồng bộ với ứng dụng.
+  - Tự động phát hiện bản Web mới sau khi deploy và hiển thị nút tải lại trang nhẹ nhàng trên Top Engine Bar.
+
+### Hạ tầng & CI/CD
+- Nâng cấp `.github/workflows/release-desktop.yml`: tự động ký số bộ cài NSIS bằng `TAURI_SIGNING_PRIVATE_KEY`, xuất `*.exe.sig` và sinh manifest `latest.json` lên GitHub Releases.
+
 ## [0.3.0] - 2026-12-29 — Document & PDF Mastery
 
 ### Tính năng mới

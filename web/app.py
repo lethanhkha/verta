@@ -74,7 +74,7 @@ limiter = Limiter(
     default_limits=[],
 )
 
-APP_VERSION = "0.3.0"
+APP_VERSION = "0.3.1"
 
 app = FastAPI(
     title="Verta — File Converter Tool",
