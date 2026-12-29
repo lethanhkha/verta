@@ -2,6 +2,15 @@
 
 Tất cả các thay đổi đáng chú ý của dự án **Verta** được ghi nhận theo chuẩn [Semantic Versioning](https://semver.org/).
 
+## [0.4.1] - 2026-12-29 — Live Auto-Update Indicator (Antigravity Style)
+
+### Cải tiến
+- **Tự động phát hiện bản mới nền liên tục trên Verta Desktop:** kiểm tra sau **2 giây** khi mở app, lặp lại mỗi **10 phút**, và khi người dùng quay lại cửa sổ (`focus` / `visibilitychange`, debounce 60s).
+- **Hiển thị nút cập nhật nổi bật ngay lập tức (không che màn hình):**
+  - Top Bar hiện pill **Cập nhật vX.Y.Z** màu tím nổi bật kèm chấm sáng nhấp nháy.
+  - Chân Sidebar tự chuyển thành nút **Cập nhật lên vX.Y.Z** mở thẳng modal cập nhật (không cần bấm kiểm tra lại).
+  - Khi đang ở bản mới nhất, chân Sidebar gọn gàng với số phiên bản và icon kiểm tra thủ công.
+
 ## [0.4.0] - 2026-12-29 — Audio Studio (Hybrid FFmpeg)
 
 ### Tính năng mới

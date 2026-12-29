@@ -61,6 +61,7 @@ export default function App() {
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [webUpdateVersion, setWebUpdateVersion] = useState<string | null>(null);
   const updateProgressTimerRef = useRef<number | null>(null);
+  const lastDesktopCheckAtRef = useRef<number>(0);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -97,34 +98,44 @@ export default function App() {
   const isLocal = isDesktopApp || runtime?.mode === 'local-agent';
   const proPlan = plans.find((p) => p.code === 'pro');
 
-  // Desktop: silent auto-check 3 seconds after mount
+  // Desktop: silent live update check (on startup, every 10m, and on window focus/visibility)
   useEffect(() => {
     if (!isDesktopApp) return;
     let active = true;
-    const timer = window.setTimeout(() => {
+
+    const runSilentDesktopUpdateCheck = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastDesktopCheckAtRef.current < 60_000) return;
+      lastDesktopCheckAtRef.current = now;
       void checkDesktopUpdate()
         .then((res) => {
           if (!active) return;
           if (res.available) {
             setUpdateInfo(res);
-            let skipped: string | null = null;
-            try {
-              skipped = window.localStorage.getItem(SKIPPED_UPDATE_KEY);
-            } catch {
-              skipped = null;
-            }
-            if (skipped !== res.latest_version) {
-              setUpdateModalOpen(true);
-            }
           }
         })
         .catch(() => {
           // Silent auto-check failure
         });
-    }, 3000);
+    };
+
+    const initialTimer = window.setTimeout(() => runSilentDesktopUpdateCheck(true), 2000);
+    const interval = window.setInterval(() => runSilentDesktopUpdateCheck(false), 10 * 60 * 1000);
+    const handleFocus = () => runSilentDesktopUpdateCheck(false);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        runSilentDesktopUpdateCheck(false);
+      }
+    };
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
     return () => {
       active = false;
-      window.clearTimeout(timer);
+      window.clearTimeout(initialTimer);
+      window.clearInterval(interval);
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [isDesktopApp]);
 
@@ -273,6 +284,10 @@ export default function App() {
         updateAvailableVersion={updateInfo?.available ? updateInfo.latest_version : null}
         checkingUpdate={checkingUpdate}
         onCheckUpdate={() => void handleManualCheckUpdate()}
+        onOpenUpdateModal={() => {
+          setUpdateError(null);
+          setUpdateModalOpen(true);
+        }}
       />
 
       <main className="flex-1 flex flex-col min-w-0">
@@ -312,9 +327,13 @@ export default function App() {
             {isDesktopApp && updateInfo?.available && (
               <button
                 type="button"
-                onClick={() => setUpdateModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-[#8B5CF6]/15 text-[#C4B5FD] border border-[#8B5CF6]/35 hover:bg-[#8B5CF6]/25 transition-colors whitespace-nowrap"
+                onClick={() => {
+                  setUpdateError(null);
+                  setUpdateModalOpen(true);
+                }}
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-[#8B5CF6] text-white hover:bg-[#7C3AED] shadow-sm shadow-[#8B5CF6]/30 transition-colors whitespace-nowrap"
               >
+                <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
                 <DownloadCloud className="h-3.5 w-3.5" />
                 <span>Cập nhật v{updateInfo.latest_version}</span>
               </button>

@@ -54,6 +54,7 @@ interface SidebarRailProps {
   updateAvailableVersion?: string | null;
   checkingUpdate?: boolean;
   onCheckUpdate?: () => void;
+  onOpenUpdateModal?: () => void;
 }
 
 export function SidebarRail({
@@ -70,6 +71,7 @@ export function SidebarRail({
   updateAvailableVersion,
   checkingUpdate = false,
   onCheckUpdate,
+  onOpenUpdateModal,
 }: SidebarRailProps) {
   const isAdmin = usage?.plan_tier === 'admin';
   const isUnlimited = isAdmin || (usage !== null && usage.daily_limit === 0);
@@ -257,31 +259,35 @@ export function SidebarRail({
           )}
 
           {isDesktopApp && (
-            <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/[0.06]">
-              <span className="text-[11px] text-[#94A3B8] tabular-nums whitespace-nowrap">
-                Verta v{appVersion ?? '0.3.0'}
-              </span>
-              <button
-                type="button"
-                onClick={onCheckUpdate}
-                disabled={checkingUpdate}
-                className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] font-medium transition-colors disabled:cursor-wait ${
-                  updateAvailableVersion
-                    ? 'bg-[#8B5CF6]/15 text-[#C4B5FD] border border-[#8B5CF6]/30 hover:bg-[#8B5CF6]/20'
-                    : 'text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-white/[0.05]'
-                }`}
-              >
-                <RefreshCw
-                  className={`h-3 w-3 shrink-0 ${checkingUpdate ? 'animate-spin' : ''}`}
-                />
-                <span className="whitespace-nowrap">
-                  {updateAvailableVersion
-                    ? `Có bản v${updateAvailableVersion}`
-                    : checkingUpdate
-                      ? 'Đang kiểm tra…'
-                      : 'Kiểm tra cập nhật'}
-                </span>
-              </button>
+            <div className="space-y-2 pt-1.5 border-t border-white/[0.06]">
+              {updateAvailableVersion ? (
+                <button
+                  type="button"
+                  onClick={onOpenUpdateModal ?? onCheckUpdate}
+                  className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold bg-[#8B5CF6] text-white hover:bg-[#7C3AED] shadow-sm shadow-[#8B5CF6]/25 transition-colors"
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse shrink-0" />
+                  <span className="whitespace-nowrap">Cập nhật lên v{updateAvailableVersion}</span>
+                </button>
+              ) : (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-[#94A3B8] tabular-nums whitespace-nowrap">
+                    Verta v{appVersion ?? '0.4.1'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onCheckUpdate}
+                    disabled={checkingUpdate}
+                    title="Kiểm tra cập nhật"
+                    aria-label="Kiểm tra cập nhật"
+                    className="p-1.5 rounded-lg text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-white/[0.05] transition-colors disabled:cursor-wait"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 shrink-0 ${checkingUpdate ? 'animate-spin' : ''}`}
+                    />
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
