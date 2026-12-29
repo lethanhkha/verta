@@ -214,6 +214,107 @@ export interface PdfToImagesResponse {
   items?: PdfToImagesItem[];
 }
 
+export interface DocumentFormatsResponse {
+  success: boolean;
+  matrix: Record<string, string[]>;
+  error?: string;
+}
+
+export interface DocumentConvertItem {
+  filename: string;
+  relative_path: string;
+  size_bytes: number;
+  is_image?: boolean;
+  download_url: string;
+  preview_url?: string;
+}
+
+export interface DocumentConvertResponse extends PdfSingleOutputResponse {
+  is_multi_page?: boolean;
+  items?: DocumentConvertItem[];
+  folder_name?: string;
+  dpi?: number;
+}
+
+export interface PdfThumbnailPage {
+  page: number;
+  width: number;
+  height: number;
+  rotation: number;
+  filename: string;
+  relative_path: string;
+  preview_url: string;
+}
+
+export interface PdfThumbnailsResponse {
+  success: boolean;
+  batch_id?: string;
+  message?: string;
+  error?: string;
+  total_pages?: number;
+  rendered_pages?: number;
+  truncated?: boolean;
+  folder_name?: string;
+  pages?: PdfThumbnailPage[];
+}
+
+export interface PdfOrganizeOperation {
+  page: number;
+  rotate: number;
+}
+
+export interface PdfWatermarkOptions {
+  text: string;
+  position: string;
+  opacity: number;
+  fontSize: number;
+  angle: number;
+  colorHex: string;
+  addPageNumbers: boolean;
+  pageNumberPosition: string;
+}
+
+export interface PdfProtectOptions {
+  userPassword: string;
+  ownerPassword?: string;
+  allowPrint: boolean;
+  allowCopy: boolean;
+}
+
+export interface PdfOcrOptions {
+  languages: 'vie+eng' | 'vie' | 'eng';
+  outputFormat: 'searchable_pdf' | 'docx' | 'txt';
+  dpi: number;
+}
+
+export interface PdfComparePage {
+  page: number;
+  status: string;
+  similarity_percent: number;
+  diff_lines: string[];
+}
+
+export interface PdfCompareResponse {
+  success: boolean;
+  batch_id?: string;
+  message?: string;
+  error?: string;
+  filename?: string;
+  relative_path?: string;
+  size_bytes?: number;
+  download_url?: string;
+  name_a?: string;
+  name_b?: string;
+  total_pages_a?: number;
+  total_pages_b?: number;
+  similarity_percent?: number;
+  unchanged_pages?: number;
+  modified_pages?: number;
+  added_pages?: number;
+  removed_pages?: number;
+  pages?: PdfComparePage[];
+}
+
 declare global {
   interface Window {
     __TAURI_INTERNALS__?: {
@@ -680,4 +781,154 @@ export async function imagesToPdf(
     throw new Error(await extractErrorMessage(res, 'Tạo PDF từ ảnh thất bại.'));
   }
   return (await res.json()) as PdfSingleOutputResponse;
+}
+
+export async function fetchDocumentFormats(): Promise<DocumentFormatsResponse> {
+  const res = await apiFetch('/api/documents/formats');
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Không thể tải danh sách định dạng tài liệu.'));
+  }
+  return (await res.json()) as DocumentFormatsResponse;
+}
+
+export async function convertDocument(
+  file: File,
+  targetFormat: string,
+  dpi?: number,
+): Promise<DocumentConvertResponse> {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('target_format', targetFormat);
+  form.append('dpi', String(dpi ?? 150));
+
+  const res = await apiFetch('/api/documents/convert', {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Chuyển đổi tài liệu thất bại.'));
+  }
+  return (await res.json()) as DocumentConvertResponse;
+}
+
+export async function fetchPdfThumbnails(
+  file: File,
+  maxPages = 80,
+): Promise<PdfThumbnailsResponse> {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('max_pages', String(maxPages));
+
+  const res = await apiFetch('/api/pdf/thumbnails', {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Không thể tạo ảnh xem trước PDF.'));
+  }
+  return (await res.json()) as PdfThumbnailsResponse;
+}
+
+export async function organizePdf(
+  file: File,
+  operations: PdfOrganizeOperation[],
+  outputName = 'organized.pdf',
+): Promise<PdfSingleOutputResponse> {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('operations_json', JSON.stringify(operations));
+  form.append('output_name', outputName);
+
+  const res = await apiFetch('/api/pdf/organize', {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Sắp xếp PDF thất bại.'));
+  }
+  return (await res.json()) as PdfSingleOutputResponse;
+}
+
+export async function watermarkPdf(
+  file: File,
+  opts: PdfWatermarkOptions,
+): Promise<PdfSingleOutputResponse> {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('text', opts.text);
+  form.append('position', opts.position);
+  form.append('opacity', String(opts.opacity));
+  form.append('font_size', String(opts.fontSize));
+  form.append('angle', String(opts.angle));
+  form.append('color_hex', opts.colorHex);
+  form.append('add_page_numbers', String(opts.addPageNumbers));
+  form.append('page_number_position', opts.pageNumberPosition);
+
+  const res = await apiFetch('/api/pdf/watermark', {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Thêm watermark PDF thất bại.'));
+  }
+  return (await res.json()) as PdfSingleOutputResponse;
+}
+
+export async function protectPdf(
+  file: File,
+  opts: PdfProtectOptions,
+): Promise<PdfSingleOutputResponse> {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('user_password', opts.userPassword);
+  form.append('owner_password', opts.ownerPassword ?? '');
+  form.append('allow_print', String(opts.allowPrint));
+  form.append('allow_copy', String(opts.allowCopy));
+
+  const res = await apiFetch('/api/pdf/protect', {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Khóa mật khẩu PDF thất bại.'));
+  }
+  return (await res.json()) as PdfSingleOutputResponse;
+}
+
+export async function ocrPdf(
+  file: File,
+  opts: PdfOcrOptions,
+): Promise<PdfSingleOutputResponse> {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('languages', opts.languages);
+  form.append('output_format', opts.outputFormat);
+  form.append('dpi', String(opts.dpi));
+
+  const res = await apiFetch('/api/pdf/ocr', {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'OCR PDF thất bại.'));
+  }
+  return (await res.json()) as PdfSingleOutputResponse;
+}
+
+export async function comparePdfs(
+  fileA: File,
+  fileB: File,
+): Promise<PdfCompareResponse> {
+  const form = new FormData();
+  form.append('file_a', fileA);
+  form.append('file_b', fileB);
+
+  const res = await apiFetch('/api/pdf/compare', {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'So sánh PDF thất bại.'));
+  }
+  return (await res.json()) as PdfCompareResponse;
 }
