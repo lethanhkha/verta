@@ -137,6 +137,41 @@ def probe_media(input_path: Path, timeout: int = 30) -> dict:
         if ch is not None:
             channels = _to_int(ch, 0) or None
 
+    width = 0
+    height = 0
+    fps = 0.0
+    video_codec = None
+    if video_stream:
+        video_codec = video_stream.get("codec_name")
+        width = _to_int(video_stream.get("width"), 0)
+        height = _to_int(video_stream.get("height"), 0)
+        rate_raw = video_stream.get("avg_frame_rate") or video_stream.get("r_frame_rate") or ""
+        if isinstance(rate_raw, str) and "/" in rate_raw:
+            num_s, den_s = rate_raw.split("/", 1)
+            num = _to_float(num_s, 0.0)
+            den = _to_float(den_s, 0.0)
+            if den > 0 and num > 0:
+                fps = round(num / den, 3)
+        else:
+            fps = round(_to_float(rate_raw, 0.0), 3)
+
+    bitmap_subtitle_codecs = {"hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub"}
+    subtitle_streams = []
+    sub_idx = 0
+    for s in streams:
+        if s.get("codec_type") == "subtitle":
+            codec_name = str(s.get("codec_name") or "").lower()
+            tags = s.get("tags") or {}
+            subtitle_streams.append({
+                "stream_index": _to_int(s.get("index"), sub_idx),
+                "sub_index": sub_idx,
+                "codec": codec_name,
+                "language": str(tags.get("language") or "und"),
+                "title": str(tags.get("title") or ""),
+                "is_text": codec_name not in bitmap_subtitle_codecs,
+            })
+            sub_idx += 1
+
     return {
         "duration": round(duration, 3),
         "size_bytes": size_bytes,
@@ -147,6 +182,11 @@ def probe_media(input_path: Path, timeout: int = 30) -> dict:
         "bitrate_kbps": bitrate_kbps,
         "has_audio": audio_stream is not None,
         "has_video": video_stream is not None,
+        "width": width,
+        "height": height,
+        "fps": fps,
+        "video_codec": video_codec,
+        "subtitle_streams": subtitle_streams,
     }
 
 
