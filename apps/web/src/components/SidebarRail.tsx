@@ -1,4 +1,5 @@
 import {
+  AudioLines,
   FileImage,
   FileSpreadsheet,
   FileStack,
@@ -22,6 +23,7 @@ import { VertaLogo } from './VertaLogo';
 export type WorkspaceToolId =
   | 'auto'
   | 'image-studio'
+  | 'audio-studio'
   | 'document-hub'
   | 'word-png'
   | 'gdocs'
@@ -37,18 +39,6 @@ interface NavItem {
   badge?: string;
   badgeTone?: 'emerald' | 'amber';
 }
-
-const NAV_ITEMS: NavItem[] = [
-  { id: 'auto', label: 'Tự động nhận diện', icon: Sparkles },
-  { id: 'image-studio', label: 'Image Studio', icon: FileImage, badge: 'LOCAL', badgeTone: 'emerald' },
-  { id: 'document-hub', label: 'Tài liệu & Office', icon: FileSpreadsheet, badge: 'NEW', badgeTone: 'emerald' },
-  { id: 'word-png', label: 'Word → PNG', icon: FileText },
-  { id: 'gdocs', label: 'Google Docs', icon: Globe },
-  { id: 'pdf-split', label: 'Tách PDF', icon: Layers, badge: '1GB', badgeTone: 'amber' },
-  { id: 'pdf-toolkit', label: 'PDF Studio', icon: FileStack },
-  { id: 'pdf-unlock', label: 'Mở khóa PDF', icon: Lock },
-  { id: 'txt-word', label: 'TXT → Word', icon: FileType2 },
-];
 
 interface SidebarRailProps {
   activeTool: WorkspaceToolId;
@@ -91,6 +81,25 @@ export function SidebarRail({
       ? Math.min(100, Math.round((quotaUsed / quotaLimit) * 100))
       : 0;
 
+  const navItems: NavItem[] = [
+    { id: 'auto', label: 'Tự động nhận diện', icon: Sparkles },
+    { id: 'image-studio', label: 'Image Studio', icon: FileImage, badge: 'LOCAL', badgeTone: 'emerald' },
+    {
+      id: 'audio-studio',
+      label: 'Audio Studio',
+      icon: AudioLines,
+      badge: isDesktopApp ? 'LOCAL' : 'NEW',
+      badgeTone: 'emerald',
+    },
+    { id: 'document-hub', label: 'Tài liệu & Office', icon: FileSpreadsheet, badge: 'NEW', badgeTone: 'emerald' },
+    { id: 'word-png', label: 'Word → PNG', icon: FileText },
+    { id: 'gdocs', label: 'Google Docs', icon: Globe },
+    { id: 'pdf-split', label: 'Tách PDF', icon: Layers, badge: '1GB', badgeTone: 'amber' },
+    { id: 'pdf-toolkit', label: 'PDF Studio', icon: FileStack },
+    { id: 'pdf-unlock', label: 'Mở khóa PDF', icon: Lock },
+    { id: 'txt-word', label: 'TXT → Word', icon: FileType2 },
+  ];
+
   const content = (
     <div className="flex h-full flex-col justify-between p-4">
       <div className="space-y-6">
@@ -120,7 +129,7 @@ export function SidebarRail({
         </div>
 
         <nav className="space-y-1" aria-label="Công cụ chuyển đổi">
-          {NAV_ITEMS.map((item) => {
+          {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = item.id === activeTool;
             return (
