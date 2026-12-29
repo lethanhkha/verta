@@ -2,6 +2,18 @@
 
 Tất cả các thay đổi đáng chú ý của dự án **Verta** được ghi nhận theo chuẩn [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-29 — Video & GIF Studio (Desktop-First FFmpeg)
+
+### Tính năng mới
+- **Video & GIF Studio (tái sử dụng FFmpeg bundled — không tăng dung lượng bộ cài Desktop):**
+  - Hỗ trợ **10 định dạng video**: `MP4`, `MKV`, `MOV`, `AVI`, `WEBM`, `WMV`, `FLV`, `M4V`, `3GP`, `TS` kèm tự động kiểm tra tương thích container ↔ codec.
+  - **Chuyển đổi & Nén Video:** chọn codec (`Auto`, `H.264`, `H.265`, `VP9`, `AV1`), độ phân giải (`2160p/1080p/720p/480p/360p`), FPS, tắt âm thanh, và 2 chế độ nén: **CRF** hoặc **Dung lượng mục tiêu (Target MB)** với preset nhanh cho `Discord (8 MB)`, `Zalo/Email (25 MB)`, `Telegram (50 MB)`.
+  - **Video → GIF & Animated WebP:** GIF 2 bước `palettegen` + `paletteuse` chống vỡ màu và Animated WebP 24-bit sắc nét.
+  - **Cắt Video (Trim):** trình phát `<video>` xem trước trực tiếp + nút bắt mốc Bắt đầu / Kết thúc, hỗ trợ **Siêu tốc (`-c copy`)** hoặc **Chính xác (Re-encode)**.
+  - **Trích xuất Phụ đề:** tự quét track phụ đề nhúng và xuất `.srt`, `.vtt`, hoặc `.ass` (chặn an toàn phụ đề bitmap).
+- **Desktop Direct Disk Processing (0 MB RAM IPC overhead):**
+  - Bổ sung `apps/desktop/src-tauri/src/video.rs` hỗ trợ chọn tệp gốc & nơi lưu trực tiếp qua native dialog cho video nặng hàng trăm MB / GB.
+
 ## [0.4.1] - 2026-12-29 — Live Auto-Update Indicator (Antigravity Style)
 
 ### Cải tiến
