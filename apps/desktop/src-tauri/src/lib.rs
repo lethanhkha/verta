@@ -3,6 +3,8 @@ use serde_json::json;
 use std::fs;
 use verta_image_core::{convert_image, ConvertOptions, ImageFormatTarget};
 
+mod updater;
+
 #[tauri::command]
 fn ping_local_engine() -> serde_json::Value {
     json!({
@@ -106,10 +108,16 @@ fn convert_image_bytes_native(
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updater::UpdateState::default())
         .invoke_handler(tauri::generate_handler![
             ping_local_engine,
             convert_image_native,
-            convert_image_bytes_native
+            convert_image_bytes_native,
+            updater::get_desktop_meta,
+            updater::check_app_update,
+            updater::install_app_update,
+            updater::get_update_progress
         ])
         .run(tauri::generate_context!())
         .expect("error while running Verta Desktop");
