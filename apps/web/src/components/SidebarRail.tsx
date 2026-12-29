@@ -1,5 +1,6 @@
 import {
   FileImage,
+  FileSpreadsheet,
   FileStack,
   FileText,
   FileType2,
@@ -20,6 +21,7 @@ import { VertaLogo } from './VertaLogo';
 export type WorkspaceToolId =
   | 'auto'
   | 'image-studio'
+  | 'document-hub'
   | 'word-png'
   | 'gdocs'
   | 'pdf-split'
@@ -38,10 +40,11 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { id: 'auto', label: 'Tự động nhận diện', icon: Sparkles },
   { id: 'image-studio', label: 'Image Studio', icon: FileImage, badge: 'LOCAL', badgeTone: 'emerald' },
+  { id: 'document-hub', label: 'Tài liệu & Office', icon: FileSpreadsheet, badge: 'NEW', badgeTone: 'emerald' },
   { id: 'word-png', label: 'Word → PNG', icon: FileText },
   { id: 'gdocs', label: 'Google Docs', icon: Globe },
   { id: 'pdf-split', label: 'Tách PDF', icon: Layers, badge: '1GB', badgeTone: 'amber' },
-  { id: 'pdf-toolkit', label: 'Gộp / Nén / Ảnh PDF', icon: FileStack },
+  { id: 'pdf-toolkit', label: 'PDF Studio', icon: FileStack },
   { id: 'pdf-unlock', label: 'Mở khóa PDF', icon: Lock },
   { id: 'txt-word', label: 'TXT → Word', icon: FileType2 },
 ];

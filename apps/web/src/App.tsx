@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { AuthModal } from './components/AuthModal';
+import { DocumentHubPanel } from './components/DocumentHubPanel';
 import { GDocPanel } from './components/GDocPanel';
 import { ImageStudioPanel } from './components/ImageStudioPanel';
 import { PdfSplitPanel } from './components/PdfSplitPanel';
@@ -164,6 +165,15 @@ export default function App() {
           )}
 
           {activeTool === 'image-studio' && <ImageStudioPanel isDesktopApp={isDesktopApp} />}
+
+          {activeTool === 'document-hub' && (
+            <DocumentHubPanel
+              isDesktopApp={isDesktopApp}
+              maxFileMb={usage?.max_file_mb ?? 50}
+              onCloudCompleted={() => void refreshUsage()}
+              onNotify={showToast}
+            />
+          )}
 
           {activeTool === 'gdocs' && (
             <GDocPanel
