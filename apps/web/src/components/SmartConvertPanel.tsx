@@ -2,6 +2,7 @@ import { useRef, useState, type DragEvent, type FormEvent } from 'react';
 import {
   AlertCircle,
   ArrowRight,
+  AudioLines,
   CheckCircle2,
   Download,
   ExternalLink,
@@ -27,16 +28,37 @@ interface SmartConvertPanelProps {
   maxFileMb: number;
   onJumpToGDoc: (url: string) => void;
   onOpenImageStudio?: () => void;
+  onOpenAudioStudio?: () => void;
   onCloudCompleted: () => void;
   onNotify: (message: string) => void;
+}
+
+const AUDIO_EXTENSIONS = [
+  '.mp3',
+  '.wav',
+  '.flac',
+  '.m4a',
+  '.ogg',
+  '.aac',
+  '.opus',
+  '.wma',
+  '.aiff',
+  '.aif',
+  '.amr',
+];
+
+function isAudioFileName(name: string): boolean {
+  const lower = name.toLowerCase();
+  return AUDIO_EXTENSIONS.some((ext) => lower.endsWith(ext));
 }
 
 const MODE_COPY = {
   auto: {
     title: 'Tự động nhận diện',
     subtitle: 'Kéo thả ảnh WebP/HEIC, tài liệu Word (.doc/.docx), hoặc file văn bản TXT. Hệ thống tự chọn bộ chuyển đổi phù hợp.',
-    accept: '.webp,.heic,.heif,.doc,.docx,.txt,.pdf',
-    hint: 'Hỗ trợ .webp, .heic, .heif, .doc, .docx, .txt, .pdf',
+    accept:
+      '.webp,.heic,.heif,.doc,.docx,.txt,.pdf,.mp3,.wav,.flac,.m4a,.ogg,.aac,.opus,.wma,.aiff,.aif,.amr',
+    hint: 'Hỗ trợ .webp, .heic, .heif, .doc, .docx, .txt, .pdf — âm thanh sẽ mở trong Audio Studio',
     apiMode: 'auto',
     showDpi: true,
   },
@@ -65,6 +87,7 @@ export function SmartConvertPanel({
   maxFileMb,
   onJumpToGDoc,
   onOpenImageStudio,
+  onOpenAudioStudio,
   onCloudCompleted,
   onNotify,
 }: SmartConvertPanelProps) {
@@ -77,6 +100,7 @@ export function SmartConvertPanel({
   const [error, setError] = useState<string | null>(null);
   const [oversizedFiles, setOversizedFiles] = useState<OversizedFileInfo[]>([]);
   const [batch, setBatch] = useState<ConvertBatchResponse | null>(null);
+  const [detectedAudioFiles, setDetectedAudioFiles] = useState<string[]>([]);
   const [quickGdocUrl, setQuickGdocUrl] = useState('');
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
@@ -115,11 +139,32 @@ export function SmartConvertPanel({
     }
   };
 
+  const handleIncomingFiles = (files: FileList | File[]) => {
+    const list = Array.from(files);
+    if (list.length === 0) return;
+
+    const audioFiles = list.filter((f) => isAudioFileName(f.name));
+    if (audioFiles.length > 0) {
+      setDetectedAudioFiles(audioFiles.map((f) => f.name));
+      const remaining = list.filter((f) => !isAudioFileName(f.name));
+      if (remaining.length > 0) {
+        void runConversion(remaining);
+      } else {
+        setError(null);
+        setOversizedFiles([]);
+      }
+      return;
+    }
+
+    setDetectedAudioFiles([]);
+    void runConversion(list);
+  };
+
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setDragging(false);
     if (e.dataTransfer.files?.length) {
-      void runConversion(e.dataTransfer.files);
+      handleIncomingFiles(e.dataTransfer.files);
     }
   };
 
@@ -190,7 +235,7 @@ export function SmartConvertPanel({
           multiple
           accept={copy.accept}
           onChange={(e) => {
-            if (e.target.files) void runConversion(e.target.files);
+            if (e.target.files) handleIncomingFiles(e.target.files);
             e.target.value = '';
           }}
           className="hidden"
@@ -249,6 +294,63 @@ export function SmartConvertPanel({
         onDismiss={() => setOversizedFiles([])}
         onOpenImageStudio={onOpenImageStudio}
       />
+
+      {detectedAudioFiles.length > 0 && (
+        <div className="rounded-2xl bg-[#10B981]/[0.07] border border-[#10B981]/25 p-4 space-y-3">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="h-9 w-9 rounded-xl bg-[#10B981]/15 border border-[#10B981]/30 flex items-center justify-center text-[#6EE7B7] shrink-0 mt-0.5">
+                <AudioLines className="h-4 w-4" />
+              </div>
+              <div className="min-w-0 space-y-1">
+                <h3 className="text-sm font-semibold text-[#F8FAFC]">
+                  Phát hiện {detectedAudioFiles.length} tệp âm thanh
+                </h3>
+                <p className="text-xs text-[#94A3B8] leading-relaxed">
+                  Chuyển các tệp này sang{' '}
+                  <span className="font-medium text-[#E2E8F0]">Audio Studio</span> để chuyển đổi 10
+                  định dạng, tách âm thanh từ video, cắt hoặc ghép với chất lượng tốt hơn.
+                </p>
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {detectedAudioFiles.slice(0, 4).map((name, idx) => (
+                    <span
+                      key={`${name}-${idx}`}
+                      className="max-w-[220px] truncate rounded-lg bg-[#0F1219] border border-white/[0.08] px-2 py-1 text-[11px] text-[#CBD5E1]"
+                    >
+                      {name}
+                    </span>
+                  ))}
+                  {detectedAudioFiles.length > 4 && (
+                    <span className="text-[11px] text-[#94A3B8]">
+                      +{detectedAudioFiles.length - 4} tệp khác
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDetectedAudioFiles([])}
+              aria-label="Đóng gợi ý Audio Studio"
+              className="p-1 rounded-lg text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-white/[0.06] transition-colors shrink-0"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          {onOpenAudioStudio && (
+            <div className="sm:pl-12">
+              <button
+                type="button"
+                onClick={onOpenAudioStudio}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-[#10B981] hover:bg-[#059669] text-white transition-colors"
+              >
+                <AudioLines className="h-3.5 w-3.5" />
+                <span>Mở Audio Studio</span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {error && (
         <div

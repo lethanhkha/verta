@@ -1,3 +1,5 @@
+import { zipSync } from 'fflate';
+
 export type EngineMode = 'tauri-native' | 'local-agent' | 'cloud';
 
 export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.3.0';
@@ -341,6 +343,115 @@ export interface PdfCompareResponse {
   added_pages?: number;
   removed_pages?: number;
   pages?: PdfComparePage[];
+}
+
+export type AudioFormatCode =
+  | 'mp3'
+  | 'wav'
+  | 'flac'
+  | 'aac'
+  | 'm4a'
+  | 'ogg'
+  | 'opus'
+  | 'wma'
+  | 'aiff'
+  | 'amr';
+
+export interface AudioEngineStatus {
+  available: boolean;
+  ffmpeg_path?: string | null;
+  ffprobe_path?: string | null;
+  version?: string | null;
+  source: 'bundled' | 'system' | 'cloud' | 'none';
+}
+
+export interface AudioProbeInfo {
+  duration: number;
+  size_bytes: number;
+  format_name?: string;
+  audio_codec?: string | null;
+  sample_rate?: number | null;
+  channels?: number | null;
+  bitrate_kbps?: number | null;
+  has_audio: boolean;
+  has_video: boolean;
+}
+
+export interface AudioConvertOptions {
+  targetFormat: AudioFormatCode;
+  bitrateKbps?: number;
+  sampleRate?: number;
+  channels?: number;
+  normalizeLoudness?: boolean;
+  stripMetadata?: boolean;
+}
+
+export interface AudioConvertItemResult {
+  original_name: string;
+  success: boolean;
+  filename?: string;
+  error?: string;
+  size_bytes?: number;
+  duration?: number;
+  download_url?: string;
+  preview_url?: string;
+  mime_type?: string;
+  engine?: string;
+}
+
+export interface AudioBatchResult {
+  success: boolean;
+  batch_id?: string;
+  total: number;
+  success_count: number;
+  error_count: number;
+  engine: 'local' | 'cloud';
+  results: AudioConvertItemResult[];
+  zip_url?: string;
+}
+
+export interface AudioSingleResult {
+  success: boolean;
+  filename?: string;
+  download_url?: string;
+  preview_url?: string;
+  size_bytes?: number;
+  duration?: number;
+  engine: 'local' | 'cloud';
+  error?: string;
+}
+
+interface RawAudioEngineStatus extends Omit<AudioEngineStatus, 'source'> {
+  source?: string;
+}
+
+interface NativeAudioOutput {
+  bytes_base64: string;
+  filename: string;
+  mime_type: string;
+  output_size?: number;
+  duration?: number;
+  engine?: string;
+}
+
+interface CloudAudioConvertResponse {
+  success: boolean;
+  batch_id?: string;
+  total?: number;
+  success_count?: number;
+  error_count?: number;
+  results?: AudioConvertItemResult[];
+}
+
+interface CloudAudioSingleResponse {
+  success: boolean;
+  batch_id?: string;
+  filename?: string;
+  download_url?: string;
+  preview_url?: string;
+  size_bytes?: number;
+  duration?: number;
+  error?: string;
 }
 
 declare global {
@@ -997,4 +1108,391 @@ export async function checkWebVersionDrift(): Promise<{
   } catch {
     return { hasNewVersion: false };
   }
+}
+
+// ---------------------------------------------------------------------------
+// Audio Studio (hybrid local Tauri FFmpeg + Cloud API)
+// ---------------------------------------------------------------------------
+
+export async function fileToBase64(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+export function base64ToUint8Array(base64: string): Uint8Array {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function audioBytesToBlob(bytes: Uint8Array, mimeType: string): Blob {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return new Blob([copy.buffer as ArrayBuffer], {
+    type: mimeType || 'application/octet-stream',
+  });
+}
+
+function normalizeAudioProbe(raw: Partial<AudioProbeInfo> | null | undefined): AudioProbeInfo {
+  const positiveOrNull = (value: unknown): number | null => {
+    const numeric = typeof value === 'number' ? value : Number(value);
+    return Number.isFinite(numeric) && numeric > 0 ? numeric : null;
+  };
+  return {
+    duration: Number(raw?.duration ?? 0) || 0,
+    size_bytes: Number(raw?.size_bytes ?? 0) || 0,
+    format_name: raw?.format_name || undefined,
+    audio_codec: raw?.audio_codec || null,
+    sample_rate: positiveOrNull(raw?.sample_rate),
+    channels: positiveOrNull(raw?.channels),
+    bitrate_kbps: positiveOrNull(raw?.bitrate_kbps),
+    has_audio: Boolean(raw?.has_audio),
+    has_video: Boolean(raw?.has_video),
+  };
+}
+
+async function hasLocalAudioEngine(): Promise<boolean> {
+  if (!isTauriDesktop()) return false;
+  try {
+    const status = await invokeTauri<RawAudioEngineStatus>('get_audio_engine_status');
+    return Boolean(status?.available);
+  } catch {
+    return false;
+  }
+}
+
+export async function getAudioEngineStatus(): Promise<AudioEngineStatus> {
+  if (isTauriDesktop()) {
+    try {
+      const status = await invokeTauri<RawAudioEngineStatus>('get_audio_engine_status');
+      if (status?.available) {
+        return {
+          ...status,
+          available: true,
+          source: status.source === 'system' ? 'system' : 'bundled',
+        };
+      }
+    } catch {
+      // Local FFmpeg bridge unavailable; fall back to Cloud API status
+    }
+  }
+
+  try {
+    const res = await apiFetch('/api/audio/formats');
+    if (!res.ok) {
+      return { available: false, source: 'cloud' };
+    }
+    const data = (await res.json()) as { ffmpeg_available?: boolean };
+    return { available: Boolean(data.ffmpeg_available), source: 'cloud' };
+  } catch {
+    return { available: false, source: 'cloud' };
+  }
+}
+
+export async function probeAudioFile(file: File): Promise<AudioProbeInfo> {
+  if (await hasLocalAudioEngine()) {
+    try {
+      const inputBase64 = await fileToBase64(file);
+      const raw = await invokeTauri<AudioProbeInfo>('probe_audio_bytes_native', {
+        inputBase64,
+        filename: file.name,
+      });
+      return normalizeAudioProbe(raw);
+    } catch (err) {
+      console.warn('Verta local audio probe failed, falling back to Cloud:', err);
+    }
+  }
+
+  const form = new FormData();
+  form.append('file', file);
+  const res = await apiFetch('/api/audio/probe', {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Không thể phân tích tệp âm thanh.'));
+  }
+  const data = (await res.json()) as {
+    success?: boolean;
+    info?: AudioProbeInfo;
+    error?: string;
+  };
+  if (!data.success || !data.info) {
+    throw new Error(data.error || 'Không thể phân tích tệp âm thanh.');
+  }
+  return normalizeAudioProbe(data.info);
+}
+
+function fallbackAudioFilename(originalName: string, format: AudioFormatCode): string {
+  const dot = originalName.lastIndexOf('.');
+  const stem = dot > 0 ? originalName.slice(0, dot) : originalName;
+  return `${stem || 'audio'}.${format}`;
+}
+
+function makeUniqueEntryName(name: string, used: Set<string>): string {
+  if (!used.has(name)) {
+    used.add(name);
+    return name;
+  }
+  const dot = name.lastIndexOf('.');
+  const base = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : '';
+  let index = 2;
+  let candidate = `${base}-${index}${ext}`;
+  while (used.has(candidate)) {
+    index += 1;
+    candidate = `${base}-${index}${ext}`;
+  }
+  used.add(candidate);
+  return candidate;
+}
+
+function nativeAudioToSingleResult(native: NativeAudioOutput): AudioSingleResult {
+  const bytes = base64ToUint8Array(native.bytes_base64);
+  const blob = audioBytesToBlob(bytes, native.mime_type);
+  const blobUrl = URL.createObjectURL(blob);
+  return {
+    success: true,
+    filename: native.filename,
+    download_url: blobUrl,
+    preview_url: blobUrl,
+    size_bytes: native.output_size ?? bytes.byteLength,
+    duration: native.duration,
+    engine: 'local',
+  };
+}
+
+export async function convertAudioBatch(
+  files: File[],
+  options: AudioConvertOptions,
+  onProgress?: (done: number, total: number) => void,
+): Promise<AudioBatchResult> {
+  const total = files.length;
+  onProgress?.(0, total);
+
+  if (await hasLocalAudioEngine()) {
+    const results: AudioConvertItemResult[] = [];
+    const zipEntries: Record<string, Uint8Array> = {};
+    const usedZipNames = new Set<string>();
+
+    for (let index = 0; index < files.length; index += 1) {
+      const file = files[index];
+      try {
+        const inputBase64 = await fileToBase64(file);
+        const native = await invokeTauri<NativeAudioOutput>('convert_audio_bytes_native', {
+          inputBase64,
+          filename: file.name,
+          targetFormat: options.targetFormat,
+          bitrateKbps: options.bitrateKbps ?? null,
+          sampleRate: options.sampleRate ?? null,
+          channels: options.channels ?? null,
+          normalizeLoudness: Boolean(options.normalizeLoudness),
+          stripMetadata: Boolean(options.stripMetadata),
+        });
+        const bytes = base64ToUint8Array(native.bytes_base64);
+        const blob = audioBytesToBlob(bytes, native.mime_type);
+        const blobUrl = URL.createObjectURL(blob);
+        const filename = native.filename || fallbackAudioFilename(file.name, options.targetFormat);
+
+        results.push({
+          original_name: file.name,
+          success: true,
+          filename,
+          size_bytes: native.output_size ?? bytes.byteLength,
+          duration: native.duration,
+          download_url: blobUrl,
+          preview_url: blobUrl,
+          mime_type: native.mime_type,
+          engine: native.engine ?? 'ffmpeg-native',
+        });
+        zipEntries[makeUniqueEntryName(filename, usedZipNames)] = bytes;
+      } catch (err) {
+        results.push({
+          original_name: file.name,
+          success: false,
+          error:
+            err instanceof Error && err.message
+              ? err.message
+              : 'Chuyển đổi âm thanh thất bại.',
+        });
+      }
+      onProgress?.(index + 1, total);
+    }
+
+    const successCount = results.filter((item) => item.success).length;
+    let zipUrl: string | undefined;
+    if (successCount >= 2) {
+      const zipped = zipSync(zipEntries, { level: 6 });
+      const zipCopy = new Uint8Array(zipped.byteLength);
+      zipCopy.set(zipped);
+      zipUrl = URL.createObjectURL(
+        new Blob([zipCopy.buffer as ArrayBuffer], { type: 'application/zip' }),
+      );
+    }
+
+    return {
+      success: successCount > 0,
+      total,
+      success_count: successCount,
+      error_count: total - successCount,
+      engine: 'local',
+      results,
+      zip_url: zipUrl,
+    };
+  }
+
+  const form = new FormData();
+  files.forEach((file) => form.append('files', file));
+  form.append('target_format', options.targetFormat);
+  if (options.bitrateKbps !== undefined) {
+    form.append('bitrate_kbps', String(options.bitrateKbps));
+  }
+  if (options.sampleRate !== undefined) {
+    form.append('sample_rate', String(options.sampleRate));
+  }
+  if (options.channels !== undefined) {
+    form.append('channels', String(options.channels));
+  }
+  form.append('normalize_loudness', String(Boolean(options.normalizeLoudness)));
+  form.append('strip_metadata', String(Boolean(options.stripMetadata)));
+
+  const res = await apiFetch('/api/audio/convert', {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Chuyển đổi âm thanh thất bại.'));
+  }
+  const data = (await res.json()) as CloudAudioConvertResponse;
+  const results: AudioConvertItemResult[] = (data.results ?? []).map((item) => ({
+    ...item,
+    engine: item.engine ?? 'ffmpeg-cloud',
+  }));
+  onProgress?.(total, total);
+
+  return {
+    success: Boolean(data.success),
+    batch_id: data.batch_id,
+    total: data.total ?? total,
+    success_count: data.success_count ?? 0,
+    error_count: data.error_count ?? 0,
+    engine: 'cloud',
+    results,
+    zip_url: data.batch_id ? `/api/download-batch-zip/${data.batch_id}` : undefined,
+  };
+}
+
+export async function trimAudioFile(
+  file: File,
+  startSec: number,
+  endSec: number,
+  targetFormat?: AudioFormatCode,
+  bitrateKbps?: number,
+): Promise<AudioSingleResult> {
+  if (await hasLocalAudioEngine()) {
+    try {
+      const inputBase64 = await fileToBase64(file);
+      const native = await invokeTauri<NativeAudioOutput>('trim_audio_bytes_native', {
+        inputBase64,
+        filename: file.name,
+        startSec,
+        endSec,
+        targetFormat: targetFormat ?? null,
+        bitrateKbps: bitrateKbps ?? null,
+      });
+      return nativeAudioToSingleResult(native);
+    } catch (err) {
+      console.warn('Verta local audio trim failed, falling back to Cloud:', err);
+    }
+  }
+
+  const form = new FormData();
+  form.append('file', file);
+  form.append('start_sec', String(startSec));
+  form.append('end_sec', String(endSec));
+  if (targetFormat) form.append('target_format', targetFormat);
+  if (bitrateKbps !== undefined) form.append('bitrate_kbps', String(bitrateKbps));
+
+  const res = await apiFetch('/api/audio/trim', {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Cắt âm thanh thất bại.'));
+  }
+  const data = (await res.json()) as CloudAudioSingleResponse;
+  return {
+    success: Boolean(data.success),
+    filename: data.filename,
+    download_url: data.download_url,
+    preview_url: data.preview_url,
+    size_bytes: data.size_bytes,
+    duration: data.duration,
+    engine: 'cloud',
+    error: data.error,
+  };
+}
+
+export async function mergeAudioFiles(
+  files: File[],
+  targetFormat: AudioFormatCode,
+  bitrateKbps: number,
+  normalizeLoudness: boolean,
+  outputName?: string,
+): Promise<AudioSingleResult> {
+  if (await hasLocalAudioEngine()) {
+    try {
+      const inputs: { input_base64: string; filename: string }[] = [];
+      for (const file of files) {
+        inputs.push({
+          input_base64: await fileToBase64(file),
+          filename: file.name,
+        });
+      }
+      const native = await invokeTauri<NativeAudioOutput>('merge_audios_bytes_native', {
+        inputs,
+        targetFormat,
+        bitrateKbps,
+        normalizeLoudness,
+        outputName: outputName?.trim() || null,
+      });
+      return nativeAudioToSingleResult(native);
+    } catch (err) {
+      console.warn('Verta local audio merge failed, falling back to Cloud:', err);
+    }
+  }
+
+  const form = new FormData();
+  files.forEach((file) => form.append('files', file));
+  form.append('target_format', targetFormat);
+  form.append('bitrate_kbps', String(bitrateKbps));
+  form.append('normalize_loudness', String(Boolean(normalizeLoudness)));
+  form.append('output_name', outputName?.trim() || 'merged_audio');
+
+  const res = await apiFetch('/api/audio/merge', {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Gộp âm thanh thất bại.'));
+  }
+  const data = (await res.json()) as CloudAudioSingleResponse;
+  return {
+    success: Boolean(data.success),
+    filename: data.filename,
+    download_url: data.download_url,
+    preview_url: data.preview_url,
+    size_bytes: data.size_bytes,
+    duration: data.duration,
+    engine: 'cloud',
+    error: data.error,
+  };
 }

@@ -10,6 +10,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { AudioStudioPanel } from './components/AudioStudioPanel';
 import { AuthModal } from './components/AuthModal';
 import { DocumentHubPanel } from './components/DocumentHubPanel';
 import { GDocPanel } from './components/GDocPanel';
@@ -353,12 +354,22 @@ export default function App() {
               maxFileMb={usage?.max_file_mb ?? 50}
               onJumpToGDoc={handleJumpToGDoc}
               onOpenImageStudio={() => setActiveTool('image-studio')}
+              onOpenAudioStudio={() => setActiveTool('audio-studio')}
               onCloudCompleted={() => void refreshUsage()}
               onNotify={showToast}
             />
           )}
 
           {activeTool === 'image-studio' && <ImageStudioPanel isDesktopApp={isDesktopApp} />}
+
+          {activeTool === 'audio-studio' && (
+            <AudioStudioPanel
+              isDesktopApp={isDesktopApp}
+              maxFileMb={usage?.max_file_mb ?? 50}
+              onCloudCompleted={() => void refreshUsage()}
+              onNotify={showToast}
+            />
+          )}
 
           {activeTool === 'document-hub' && (
             <DocumentHubPanel
