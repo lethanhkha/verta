@@ -26,11 +26,23 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": "all",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEYyQjg0REVDQ0QyRjI0NEUKUldST0pDL043RTI0OGxFOVd5aDN1TC9CZDlqV1RSTkJtc3piOWRJa1UvdllwUVNhenpHWmFUOTMK",
+      "endpoints": [
+        "https://github.com/lethanhkha/verta/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

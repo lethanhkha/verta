@@ -74,6 +74,8 @@ limiter = Limiter(
     default_limits=[],
 )
 
+APP_VERSION = "0.3.0"
+
 app = FastAPI(
     title="Verta — File Converter Tool",
     description="Công cụ chuyển đổi file đa năng Hybrid Local-First",
@@ -180,7 +182,7 @@ async def get_favicon():
 @app.get("/api/health")
 async def health_check():
     """Endpoint kiểm tra sức khỏe cho Docker healthcheck & CI/CD."""
-    return {"status": "ok", "service": "verta"}
+    return {"status": "ok", "service": "verta", "version": APP_VERSION}
 
 
 @app.get("/api/converters")
