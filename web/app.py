@@ -38,6 +38,8 @@ from converters import registry, ConversionResult
 from converters import audio_engine
 from converters import audio_converters
 from converters import video_converters
+from converters import data_converters
+from converters import font_converters
 from converters import document_converters
 from converters import google_docs as gdoc_converter
 from converters import pdf_ocr
@@ -1381,6 +1383,16 @@ async def preview_image(filepath: str):
         media_type = "text/plain; charset=utf-8"
     elif ext == ".vtt":
         media_type = "text/vtt; charset=utf-8"
+    elif ext == ".json":
+        media_type = "application/json; charset=utf-8"
+    elif ext in {".yaml", ".yml"}:
+        media_type = "text/plain; charset=utf-8"
+    elif ext == ".xml":
+        media_type = "application/xml; charset=utf-8"
+    elif ext == ".toml":
+        media_type = "text/plain; charset=utf-8"
+    elif ext == ".csv":
+        media_type = "text/csv; charset=utf-8"
 
     return FileResponse(str(target_path), media_type=media_type)
 
@@ -1958,6 +1970,213 @@ async def video_extract_subtitles_endpoint(
         if temp_path.exists():
             try:
                 temp_path.unlink()
+            except Exception:
+                pass
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Data & Font Converters API (v0.6.0)
+# ═══════════════════════════════════════════════════════════════════════════
+
+@app.get("/api/data/formats")
+async def data_formats_endpoint():
+    """Danh sách định dạng dữ liệu hỗ trợ chuyển đổi 2 chiều."""
+    return {
+        "success": True,
+        "formats": list(data_converters.DATA_FORMATS.values()),
+    }
+
+
+@app.post("/api/data/convert")
+async def data_convert_endpoint(
+    request: Request,
+    file: Optional[UploadFile] = File(None),
+    text_content: Optional[str] = Form(None),
+    source_format: Optional[str] = Form(None),
+    target_format: str = Form("json"),
+    pretty: bool = Form(True),
+    delimiter: str = Form(","),
+    flatten_nested: bool = Form(True),
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Chuyển đổi dữ liệu (file upload hoặc paste text) giữa JSON/YAML/XML/TOML/CSV/XLSX."""
+    if file is None and (text_content is None or not text_content.strip()):
+        return JSONResponse(
+            status_code=400,
+            content={"success": False, "error": "Cần tải tệp lên hoặc dán nội dung dữ liệu."},
+        )
+
+    total_bytes = (getattr(file, "size", 0) or 0) if file is not None else len((text_content or "").encode("utf-8"))
+    await check_and_log_cloud_quota(
+        session, user, request, tool_id="data_convert", file_count=1, total_bytes=total_bytes
+    )
+
+    batch_id = uuid.uuid4().hex[:10]
+    temp_in: Optional[Path] = None
+    try:
+        target_fmt = data_converters.normalize_data_format(target_format)
+        meta = data_converters.DATA_FORMATS[target_fmt]
+        out_ext = meta["ext"]
+        out_dir = OUTPUT_DIR / f"data_{batch_id}"
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+        if file is not None and file.filename:
+            original_name = file.filename
+            stem = Path(original_name).stem or "data"
+            in_suffix = Path(original_name).suffix.lower() or ".txt"
+            temp_in = UPLOADS_DIR / f"data_{batch_id}{in_suffix}"
+            with open(temp_in, "wb") as buffer:
+                shutil.copyfileobj(file.file, buffer, length=1024 * 1024)
+            out_filename = f"{stem}{out_ext}"
+            out_path = out_dir / out_filename
+            info = await run_in_threadpool(
+                data_converters.convert_data_file,
+                str(temp_in),
+                str(out_path),
+                target_fmt,
+                source_format or None,
+                pretty,
+                delimiter or ",",
+                flatten_nested,
+            )
+            out_bytes = out_path.read_bytes()
+            detected_source = info["source_format"]
+        else:
+            if not source_format:
+                return JSONResponse(
+                    status_code=400,
+                    content={"success": False, "error": "Cần chọn định dạng nguồn khi dán văn bản."},
+                )
+            detected_source = data_converters.normalize_data_format(source_format)
+            out_bytes, out_ext, _mime = await run_in_threadpool(
+                data_converters.convert_data_text,
+                text_content or "",
+                detected_source,
+                target_fmt,
+                pretty,
+                delimiter or ",",
+                flatten_nested,
+            )
+            out_filename = f"converted_{batch_id}{out_ext}"
+            out_path = out_dir / out_filename
+            out_path.write_bytes(out_bytes)
+
+        rel_path = f"data_{batch_id}/{out_filename}"
+        batch_store[batch_id] = [(out_path, out_filename)]
+        preview_text: Optional[str] = None
+        if target_fmt != "xlsx" and len(out_bytes) <= 64 * 1024:
+            preview_text = out_bytes.decode("utf-8", errors="replace")
+
+        return {
+            "success": True,
+            "batch_id": batch_id,
+            "filename": out_filename,
+            "source_format": detected_source,
+            "target_format": target_fmt,
+            "mime_type": meta["mime"],
+            "output_size": len(out_bytes),
+            "download_url": f"/api/download/{rel_path}",
+            "preview_url": f"/api/preview/{rel_path}" if target_fmt != "xlsx" else None,
+            "preview_text": preview_text,
+        }
+    except Exception as exc:
+        return JSONResponse(status_code=400, content={"success": False, "error": str(exc)})
+    finally:
+        if temp_in is not None and temp_in.exists():
+            try:
+                temp_in.unlink()
+            except Exception:
+                pass
+
+
+@app.get("/api/fonts/formats")
+async def font_formats_endpoint():
+    """Danh sách định dạng font hỗ trợ chuyển đổi."""
+    return {
+        "success": True,
+        "formats": list(font_converters.FONT_FORMATS.values()),
+    }
+
+
+@app.post("/api/fonts/inspect")
+async def font_inspect_endpoint(file: UploadFile = File(...)):
+    """Đọc metadata font chữ và kiểm tra hỗ trợ ký tự tiếng Việt."""
+    if not file:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Chưa có tệp font."})
+
+    batch_id = uuid.uuid4().hex[:10]
+    suffix = Path(file.filename or "font.ttf").suffix.lower() or ".ttf"
+    temp_in = UPLOADS_DIR / f"font_{batch_id}{suffix}"
+    try:
+        with open(temp_in, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer, length=1024 * 1024)
+        info = await run_in_threadpool(font_converters.inspect_font, str(temp_in))
+        return {"success": True, "filename": file.filename or temp_in.name, **info}
+    except Exception as exc:
+        return JSONResponse(status_code=400, content={"success": False, "error": str(exc)})
+    finally:
+        if temp_in.exists():
+            try:
+                temp_in.unlink()
+            except Exception:
+                pass
+
+
+@app.post("/api/fonts/convert")
+async def font_convert_endpoint(
+    request: Request,
+    file: UploadFile = File(...),
+    target_format: str = Form("woff2"),
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Chuyển đổi font TTF/OTF/WOFF/WOFF2 và sinh đoạn CSS @font-face."""
+    if not file:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Chưa có tệp font."})
+
+    await check_and_log_cloud_quota(
+        session, user, request, tool_id="font_convert", file_count=1, total_bytes=getattr(file, "size", 0) or 0
+    )
+
+    batch_id = uuid.uuid4().hex[:10]
+    original_name = file.filename or "font.ttf"
+    stem = Path(original_name).stem or "font"
+    in_suffix = Path(original_name).suffix.lower() or ".ttf"
+    temp_in = UPLOADS_DIR / f"font_{batch_id}{in_suffix}"
+    try:
+        target_fmt = font_converters.normalize_font_format(target_format)
+        meta = font_converters.FONT_FORMATS[target_fmt]
+        with open(temp_in, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer, length=1024 * 1024)
+
+        out_dir = OUTPUT_DIR / f"font_{batch_id}"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_filename = f"{stem}{meta['ext']}"
+        out_path = out_dir / out_filename
+
+        result = await run_in_threadpool(
+            font_converters.convert_font,
+            str(temp_in),
+            str(out_path),
+            target_fmt,
+        )
+        rel_path = f"font_{batch_id}/{out_filename}"
+        batch_store[batch_id] = [(out_path, out_filename)]
+        return {
+            "success": True,
+            "batch_id": batch_id,
+            "filename": out_filename,
+            "mime_type": meta["mime"],
+            "download_url": f"/api/download/{rel_path}",
+            **{k: v for k, v in result.items() if k not in {"input_path", "output_path"}},
+        }
+    except Exception as exc:
+        return JSONResponse(status_code=400, content={"success": False, "error": str(exc)})
+    finally:
+        if temp_in.exists():
+            try:
+                temp_in.unlink()
             except Exception:
                 pass
 
