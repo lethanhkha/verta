@@ -40,6 +40,8 @@ from converters import audio_converters
 from converters import video_converters
 from converters import data_converters
 from converters import font_converters
+from converters import archive_converters
+from converters import ebook_converters
 from converters import document_converters
 from converters import google_docs as gdoc_converter
 from converters import pdf_ocr
@@ -2170,6 +2172,292 @@ async def font_convert_endpoint(
             "mime_type": meta["mime"],
             "download_url": f"/api/download/{rel_path}",
             **{k: v for k, v in result.items() if k not in {"input_path", "output_path"}},
+        }
+    except Exception as exc:
+        return JSONResponse(status_code=400, content={"success": False, "error": str(exc)})
+    finally:
+        if temp_in.exists():
+            try:
+                temp_in.unlink()
+            except Exception:
+                pass
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Archive & E-book/Comic Converters API (v0.6.0)
+# ═══════════════════════════════════════════════════════════════════════════
+
+@app.get("/api/archives/formats")
+async def archive_formats_endpoint():
+    """Danh sách định dạng kho lưu trữ hỗ trợ."""
+    return {
+        "success": True,
+        "formats": list(archive_converters.ARCHIVE_FORMATS.values()),
+    }
+
+
+@app.post("/api/archives/inspect")
+async def archive_inspect_endpoint(
+    file: UploadFile = File(...),
+    password: Optional[str] = Form(None),
+):
+    """Xem danh sách tệp bên trong kho lưu trữ (có bảo vệ Zip Slip/Zip Bomb)."""
+    if not file:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Chưa có tệp nén."})
+
+    batch_id = uuid.uuid4().hex[:10]
+    original_name = file.filename or "archive.zip"
+    temp_in = UPLOADS_DIR / f"arc_{batch_id}_{Path(original_name).name}"
+    try:
+        with open(temp_in, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer, length=1024 * 1024)
+        info = await run_in_threadpool(
+            archive_converters.inspect_archive,
+            str(temp_in),
+            password or None,
+        )
+        return {"success": True, "filename": original_name, **info}
+    except Exception as exc:
+        return JSONResponse(status_code=400, content={"success": False, "error": str(exc)})
+    finally:
+        if temp_in.exists():
+            try:
+                temp_in.unlink()
+            except Exception:
+                pass
+
+
+@app.post("/api/archives/repack")
+async def archive_repack_endpoint(
+    request: Request,
+    file: UploadFile = File(...),
+    target_format: str = Form("zip"),
+    password: Optional[str] = Form(None),
+    output_password: Optional[str] = Form(None),
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Giải nén an toàn và đóng gói lại sang định dạng đích (ZIP/7Z/TAR.*)."""
+    if not file:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Chưa có tệp nén."})
+
+    await check_and_log_cloud_quota(
+        session, user, request, tool_id="archive_repack", file_count=1, total_bytes=getattr(file, "size", 0) or 0
+    )
+
+    batch_id = uuid.uuid4().hex[:10]
+    original_name = file.filename or "archive.zip"
+    temp_in = UPLOADS_DIR / f"arc_{batch_id}_{Path(original_name).name}"
+    try:
+        target_fmt = archive_converters.normalize_archive_format(target_format)
+        meta = archive_converters.ARCHIVE_FORMATS[target_fmt]
+        if not meta.get("can_create", False):
+            return JSONResponse(
+                status_code=400,
+                content={"success": False, "error": f"Không hỗ trợ tạo gói nén định dạng {target_fmt.upper()}."},
+            )
+        with open(temp_in, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer, length=1024 * 1024)
+
+        stem = Path(original_name).name
+        for known_ext in (".tar.gz", ".tar.bz2", ".tar.xz", ".tgz", ".tbz2", ".txz", ".zip", ".7z", ".rar", ".tar"):
+            if stem.lower().endswith(known_ext):
+                stem = stem[: -len(known_ext)]
+                break
+        stem = stem or "archive"
+
+        out_dir = OUTPUT_DIR / f"arc_{batch_id}"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_filename = f"{stem}{meta['ext']}"
+        out_path = out_dir / out_filename
+
+        result = await run_in_threadpool(
+            archive_converters.repack_archive,
+            str(temp_in),
+            str(out_path),
+            target_fmt,
+            password or None,
+            output_password or None,
+        )
+        rel_path = f"arc_{batch_id}/{out_filename}"
+        batch_store[batch_id] = [(out_path, out_filename)]
+        return {
+            "success": True,
+            "batch_id": batch_id,
+            "filename": out_filename,
+            "mime_type": meta["mime"],
+            "download_url": f"/api/download/{rel_path}",
+            **result,
+        }
+    except Exception as exc:
+        return JSONResponse(status_code=400, content={"success": False, "error": str(exc)})
+    finally:
+        if temp_in.exists():
+            try:
+                temp_in.unlink()
+            except Exception:
+                pass
+
+
+@app.post("/api/archives/create")
+async def archive_create_endpoint(
+    request: Request,
+    files: List[UploadFile] = File(...),
+    target_format: str = Form("zip"),
+    archive_name: str = Form("verta_bundle"),
+    password: Optional[str] = Form(None),
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Gom nhiều tệp tải lên thành một gói nén (ZIP, 7Z có mật khẩu, TAR.*)."""
+    if not files:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Chưa có tệp nào."})
+
+    total_bytes = sum((getattr(f, "size", 0) or 0) for f in files)
+    await check_and_log_cloud_quota(
+        session, user, request, tool_id="archive_create", file_count=len(files), total_bytes=total_bytes
+    )
+
+    batch_id = uuid.uuid4().hex[:10]
+    temp_dir = UPLOADS_DIR / f"arc_create_{batch_id}"
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        target_fmt = archive_converters.normalize_archive_format(target_format)
+        meta = archive_converters.ARCHIVE_FORMATS[target_fmt]
+        if not meta.get("can_create", False):
+            return JSONResponse(
+                status_code=400,
+                content={"success": False, "error": f"Không hỗ trợ tạo gói nén định dạng {target_fmt.upper()}."},
+            )
+
+        input_pairs: List[Tuple[str, str]] = []
+        used_names: Dict[str, int] = {}
+        for idx, up in enumerate(files):
+            raw_name = Path(up.filename or f"file_{idx + 1}").name or f"file_{idx + 1}"
+            count = used_names.get(raw_name, 0)
+            used_names[raw_name] = count + 1
+            arcname = f"{Path(raw_name).stem}_{count}{Path(raw_name).suffix}" if count else raw_name
+            disk_path = temp_dir / f"{idx}_{raw_name}"
+            with open(disk_path, "wb") as buffer:
+                shutil.copyfileobj(up.file, buffer, length=1024 * 1024)
+            input_pairs.append((str(disk_path), arcname))
+
+        safe_stem = Path((archive_name or "verta_bundle").strip()).stem or "verta_bundle"
+        out_dir = OUTPUT_DIR / f"arc_{batch_id}"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_filename = f"{safe_stem}{meta['ext']}"
+        out_path = out_dir / out_filename
+
+        result = await run_in_threadpool(
+            archive_converters.create_archive,
+            input_pairs,
+            str(out_path),
+            target_fmt,
+            password or None,
+        )
+        rel_path = f"arc_{batch_id}/{out_filename}"
+        batch_store[batch_id] = [(out_path, out_filename)]
+        return {
+            "success": True,
+            "batch_id": batch_id,
+            "filename": out_filename,
+            "mime_type": meta["mime"],
+            "download_url": f"/api/download/{rel_path}",
+            **result,
+        }
+    except Exception as exc:
+        return JSONResponse(status_code=400, content={"success": False, "error": str(exc)})
+    finally:
+        if temp_dir.exists():
+            shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+@app.get("/api/ebooks/formats")
+async def ebook_formats_endpoint():
+    """Danh sách định dạng E-book & Truyện tranh hỗ trợ."""
+    return {
+        "success": True,
+        "input_formats": list(ebook_converters.EBOOK_INPUT_FORMATS.values()),
+        "output_formats": list(ebook_converters.EBOOK_OUTPUT_FORMATS.values()),
+    }
+
+
+@app.post("/api/ebooks/inspect")
+async def ebook_inspect_endpoint(file: UploadFile = File(...)):
+    """Đọc metadata sách điện tử hoặc truyện tranh (tên, tác giả, số chương/trang)."""
+    if not file:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Chưa có tệp e-book."})
+
+    batch_id = uuid.uuid4().hex[:10]
+    original_name = file.filename or "book.epub"
+    suffix = Path(original_name).suffix.lower() or ".epub"
+    temp_in = UPLOADS_DIR / f"ebook_{batch_id}{suffix}"
+    try:
+        with open(temp_in, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer, length=1024 * 1024)
+        info = await run_in_threadpool(ebook_converters.inspect_ebook, str(temp_in))
+        return {"success": True, "filename": original_name, **info}
+    except Exception as exc:
+        return JSONResponse(status_code=400, content={"success": False, "error": str(exc)})
+    finally:
+        if temp_in.exists():
+            try:
+                temp_in.unlink()
+            except Exception:
+                pass
+
+
+@app.post("/api/ebooks/convert")
+async def ebook_convert_endpoint(
+    request: Request,
+    file: UploadFile = File(...),
+    target_format: str = Form("pdf"),
+    title: Optional[str] = Form(None),
+    author: Optional[str] = Form(None),
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Chuyển đổi E-book & Truyện tranh sang EPUB/PDF/HTML/TXT/DOCX/CBZ."""
+    if not file:
+        return JSONResponse(status_code=400, content={"success": False, "error": "Chưa có tệp e-book."})
+
+    await check_and_log_cloud_quota(
+        session, user, request, tool_id="ebook_convert", file_count=1, total_bytes=getattr(file, "size", 0) or 0
+    )
+
+    batch_id = uuid.uuid4().hex[:10]
+    original_name = file.filename or "book.epub"
+    stem = Path(original_name).stem or "book"
+    suffix = Path(original_name).suffix.lower() or ".epub"
+    temp_in = UPLOADS_DIR / f"ebook_{batch_id}{suffix}"
+    try:
+        target_fmt = ebook_converters.normalize_ebook_format(target_format)
+        meta = ebook_converters.EBOOK_OUTPUT_FORMATS[target_fmt]
+        with open(temp_in, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer, length=1024 * 1024)
+
+        out_dir = OUTPUT_DIR / f"ebook_{batch_id}"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_filename = f"{stem}{meta['ext']}"
+        out_path = out_dir / out_filename
+
+        result = await run_in_threadpool(
+            ebook_converters.convert_ebook,
+            str(temp_in),
+            str(out_path),
+            target_fmt,
+            title.strip() if title and title.strip() else None,
+            author.strip() if author and author.strip() else None,
+        )
+        rel_path = f"ebook_{batch_id}/{out_filename}"
+        batch_store[batch_id] = [(out_path, out_filename)]
+        return {
+            "success": True,
+            "batch_id": batch_id,
+            "filename": out_filename,
+            "mime_type": meta["mime"],
+            "download_url": f"/api/download/{rel_path}",
+            **result,
         }
     except Exception as exc:
         return JSONResponse(status_code=400, content={"success": False, "error": str(exc)})
