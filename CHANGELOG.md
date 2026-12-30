@@ -2,6 +2,20 @@
 
 Tất cả các thay đổi đáng chú ý của dự án **Verta** được ghi nhận theo chuẩn [Semantic Versioning](https://semver.org/).
 
+## [0.6.0] - 2026-12-30 — E-book, Archives, Data & Fonts Studio
+
+### Tính năng mới
+- **Utility Hub (`Tiện ích & Dữ liệu`) — 4 công cụ hợp nhất trong 1 mục Sidebar gọn gàng:**
+  - **Dữ liệu (`JSON`, `YAML`, `XML`, `TOML`, `CSV`, `XLSX`):** chuyển đổi 2 chiều qua tải tệp hoặc **Dán văn bản trực tiếp (Paste & Convert)**; hỗ trợ UTF-8 tiếng Việt, làm phẳng khóa lồng nhau (flatten nested), Pretty format, chọn dấu phân cách CSV (`,`, `;`, `\t`), tự bọc mảng/xử lý `null` cho TOML, làm sạch tên thẻ XML.
+  - **Nén & Giải nén (`ZIP`, `7Z`, `RAR`, `TAR`, `TAR.GZ`, `TAR.BZ2`, `TAR.XZ`):** xem cây thư mục bên trong gói nén, giải nén & đóng gói lại (repack), gom nhiều tệp tạo gói nén mới (hỗ trợ mật khẩu `.7z`).
+  - **E-book & Truyện tranh (`EPUB`, `MOBI`, `AZW3`, `FB2`, `CBZ`, `CBR` → `EPUB 3`, `PDF`, `DOCX`, `HTML`, `TXT`, `CBZ`):** tự đọc metadata (tên sách, tác giả, số chương/trang), cho phép chỉnh sửa Title/Author khi xuất EPUB, sắp xếp tự nhiên (natural sort) trang truyện tranh, render PDF bằng PyMuPDF Story/ảnh nguyên trang.
+  - **Font Studio (`TTF`, `OTF`, `WOFF`, `WOFF2`):** kiểm tra metadata font, đánh giá **hỗ trợ ký tự tiếng Việt**, chuyển đổi định dạng web font và sinh sẵn đoạn CSS `@font-face` để sao chép.
+- **Nhận diện thông minh (`SmartConvertPanel`):** tự nhận diện tệp dữ liệu, tệp nén, e-book/truyện tranh và font chữ để mở thẳng đúng tab trong Utility Hub.
+
+### Bảo mật
+- **Chống Zip Slip & Zip Bomb:** xác thực mọi đường dẫn thành viên trước khi giải nén (chặn `..`, đường dẫn tuyệt đối, drive letter, symlink/hardlink thoát ra ngoài) và áp giới hạn an toàn `<= 2,000` tệp / `<= 500 MB`.
+- **Docker & CI:** bổ sung `p7zip-full` và `libarchive-tools` để xử lý nén/giải nén ổn định trên Linux.
+
 ## [0.5.0] - 2026-12-29 — Video & GIF Studio (Desktop-First FFmpeg)
 
 ### Tính năng mới
