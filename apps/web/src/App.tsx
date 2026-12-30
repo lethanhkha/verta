@@ -22,6 +22,7 @@ import { PdfUnlockPanel } from './components/PdfUnlockPanel';
 import { SidebarRail, type WorkspaceToolId } from './components/SidebarRail';
 import { SmartConvertPanel } from './components/SmartConvertPanel';
 import { UpdateModal } from './components/UpdateModal';
+import { UtilityHubPanel } from './components/UtilityHubPanel';
 import {
   APP_VERSION,
   checkDesktopUpdate,
@@ -44,6 +45,7 @@ const SKIPPED_UPDATE_KEY = 'verta_skipped_update_version';
 
 export default function App() {
   const [activeTool, setActiveTool] = useState<WorkspaceToolId>('auto');
+  const [utilityTab, setUtilityTab] = useState<'data' | 'archives' | 'ebooks' | 'fonts'>('data');
   const [gdocPrefillUrl, setGdocPrefillUrl] = useState('');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
@@ -376,8 +378,20 @@ export default function App() {
               onOpenImageStudio={() => setActiveTool('image-studio')}
               onOpenAudioStudio={() => setActiveTool('audio-studio')}
               onOpenVideoStudio={() => setActiveTool('video-studio')}
+              onOpenUtilityHub={(tab) => {
+                setUtilityTab(tab);
+                setActiveTool('utility-hub');
+              }}
               onCloudCompleted={() => void refreshUsage()}
               onNotify={showToast}
+            />
+          )}
+
+          {activeTool === 'utility-hub' && (
+            <UtilityHubPanel
+              initialTab={utilityTab}
+              onUsageRefresh={refreshUsage}
+              onToast={showToast}
             />
           )}
 

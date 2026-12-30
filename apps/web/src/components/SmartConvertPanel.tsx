@@ -10,6 +10,7 @@ import {
   FolderOpen,
   Globe,
   Loader2,
+  Package,
   Upload,
   X,
 } from 'lucide-react';
@@ -31,6 +32,7 @@ interface SmartConvertPanelProps {
   onOpenImageStudio?: () => void;
   onOpenAudioStudio?: () => void;
   onOpenVideoStudio?: () => void;
+  onOpenUtilityHub?: (tab: 'data' | 'archives' | 'ebooks' | 'fonts') => void;
   onCloudCompleted: () => void;
   onNotify: (message: string) => void;
 }
@@ -72,13 +74,55 @@ function isVideoFileName(name: string): boolean {
   return VIDEO_EXTENSIONS.some((ext) => lower.endsWith(ext));
 }
 
+type UtilityTabTarget = 'data' | 'archives' | 'ebooks' | 'fonts';
+
+const UTILITY_DATA_EXTENSIONS = ['.json', '.yaml', '.yml', '.xml', '.toml', '.csv', '.xlsx'];
+const UTILITY_ARCHIVE_EXTENSIONS = ['.zip', '.7z', '.rar', '.tar', '.gz', '.tgz', '.bz2', '.xz'];
+const UTILITY_EBOOK_EXTENSIONS = ['.epub', '.mobi', '.azw3', '.fb2', '.cbz', '.cbr'];
+const UTILITY_FONT_EXTENSIONS = ['.ttf', '.otf', '.woff', '.woff2'];
+
+function detectUtilityTab(name: string): UtilityTabTarget | null {
+  const lower = name.toLowerCase();
+  if (UTILITY_DATA_EXTENSIONS.some((ext) => lower.endsWith(ext))) return 'data';
+  if (UTILITY_ARCHIVE_EXTENSIONS.some((ext) => lower.endsWith(ext))) return 'archives';
+  if (UTILITY_EBOOK_EXTENSIONS.some((ext) => lower.endsWith(ext))) return 'ebooks';
+  if (UTILITY_FONT_EXTENSIONS.some((ext) => lower.endsWith(ext))) return 'fonts';
+  return null;
+}
+
+const UTILITY_TAB_COPY: Record<
+  UtilityTabTarget,
+  { title: string; hint: string; button: string }
+> = {
+  data: {
+    title: 'dữ liệu',
+    hint: 'JSON, YAML, XML, TOML, CSV và XLSX',
+    button: 'Công cụ Dữ liệu',
+  },
+  archives: {
+    title: 'gói nén',
+    hint: 'đổi định dạng gói nén hoặc xem nội dung',
+    button: 'Nén & Giải nén',
+  },
+  ebooks: {
+    title: 'e-book / truyện tranh',
+    hint: 'EPUB, MOBI, AZW3, FB2, CBZ và CBR',
+    button: 'E-book & Truyện',
+  },
+  fonts: {
+    title: 'font chữ',
+    hint: 'chuyển đổi TTF, OTF, WOFF, WOFF2 và kiểm tra tiếng Việt',
+    button: 'Font Studio',
+  },
+};
+
 const MODE_COPY = {
   auto: {
     title: 'Tự động nhận diện',
-    subtitle: 'Kéo thả ảnh WebP/HEIC, tài liệu Word (.doc/.docx), hoặc file văn bản TXT. Hệ thống tự chọn bộ chuyển đổi phù hợp.',
+    subtitle: 'Kéo thả ảnh WebP/HEIC, tài liệu Word (.doc/.docx), file văn bản TXT hoặc dữ liệu, gói nén, e-book và font chữ. Hệ thống tự chọn bộ chuyển đổi phù hợp.',
     accept:
-      '.webp,.heic,.heif,.doc,.docx,.txt,.pdf,.mp3,.wav,.flac,.m4a,.ogg,.aac,.opus,.wma,.aiff,.aif,.amr',
-    hint: 'Hỗ trợ .webp, .heic, .heif, .doc, .docx, .txt, .pdf — âm thanh sẽ mở trong Audio Studio',
+      '.webp,.heic,.heif,.doc,.docx,.txt,.pdf,.mp3,.wav,.flac,.m4a,.ogg,.aac,.opus,.wma,.aiff,.aif,.amr,.json,.yaml,.yml,.xml,.toml,.csv,.xlsx,.zip,.7z,.rar,.tar,.gz,.tgz,.bz2,.xz,.epub,.mobi,.azw3,.fb2,.cbz,.cbr,.ttf,.otf,.woff,.woff2',
+    hint: 'Hỗ trợ .webp, .heic, .heif, .doc, .docx, .txt, .pdf — âm thanh mở Audio Studio, dữ liệu/nén/e-book/font mở Tiện ích & Dữ liệu',
     apiMode: 'auto',
     showDpi: true,
   },
@@ -109,6 +153,7 @@ export function SmartConvertPanel({
   onOpenImageStudio,
   onOpenAudioStudio,
   onOpenVideoStudio,
+  onOpenUtilityHub,
   onCloudCompleted,
   onNotify,
 }: SmartConvertPanelProps) {
@@ -123,6 +168,8 @@ export function SmartConvertPanel({
   const [batch, setBatch] = useState<ConvertBatchResponse | null>(null);
   const [detectedAudioFiles, setDetectedAudioFiles] = useState<string[]>([]);
   const [detectedVideoFiles, setDetectedVideoFiles] = useState<string[]>([]);
+  const [detectedUtilityFiles, setDetectedUtilityFiles] = useState<string[]>([]);
+  const [detectedUtilityTab, setDetectedUtilityTab] = useState<UtilityTabTarget | null>(null);
   const [quickGdocUrl, setQuickGdocUrl] = useState('');
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
@@ -167,10 +214,25 @@ export function SmartConvertPanel({
 
     const audioFiles = list.filter((f) => isAudioFileName(f.name));
     const videoFiles = list.filter((f) => isVideoFileName(f.name));
+    const utilityFiles = list.filter(
+      (f) => !isAudioFileName(f.name) && !isVideoFileName(f.name) && detectUtilityTab(f.name) !== null,
+    );
     setDetectedAudioFiles(audioFiles.map((f) => f.name));
     setDetectedVideoFiles(videoFiles.map((f) => f.name));
-    if (audioFiles.length > 0 || videoFiles.length > 0) {
-      const remaining = list.filter((f) => !isAudioFileName(f.name) && !isVideoFileName(f.name));
+    if (utilityFiles.length > 0) {
+      setDetectedUtilityFiles(utilityFiles.map((f) => f.name));
+      setDetectedUtilityTab(detectUtilityTab(utilityFiles[0].name));
+    } else {
+      setDetectedUtilityFiles([]);
+      setDetectedUtilityTab(null);
+    }
+    if (audioFiles.length > 0 || videoFiles.length > 0 || utilityFiles.length > 0) {
+      const remaining = list.filter(
+        (f) =>
+          !isAudioFileName(f.name) &&
+          !isVideoFileName(f.name) &&
+          detectUtilityTab(f.name) === null,
+      );
       if (remaining.length > 0) {
         void runConversion(remaining);
       } else {
@@ -180,8 +242,6 @@ export function SmartConvertPanel({
       return;
     }
 
-    setDetectedAudioFiles([]);
-    setDetectedVideoFiles([]);
     void runConversion(list);
   };
 
@@ -319,6 +379,67 @@ export function SmartConvertPanel({
         onDismiss={() => setOversizedFiles([])}
         onOpenImageStudio={onOpenImageStudio}
       />
+
+      {detectedUtilityFiles.length > 0 && detectedUtilityTab && (
+        <div className="rounded-2xl bg-[#8B5CF6]/[0.08] border border-[#8B5CF6]/30 p-4 space-y-3">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="h-9 w-9 rounded-xl bg-[#8B5CF6]/15 border border-[#8B5CF6]/30 flex items-center justify-center text-[#C4B5FD] shrink-0 mt-0.5">
+                <Package className="h-4 w-4" />
+              </div>
+              <div className="min-w-0 space-y-1">
+                <h3 className="text-sm font-semibold text-[#F8FAFC]">
+                  Phát hiện {detectedUtilityFiles.length} tệp{' '}
+                  {UTILITY_TAB_COPY[detectedUtilityTab].title}
+                </h3>
+                <p className="text-xs text-[#94A3B8] leading-relaxed">
+                  Mở <span className="font-medium text-[#E2E8F0]">Tiện ích &amp; Dữ liệu</span>{' '}
+                  để chuyển đổi {UTILITY_TAB_COPY[detectedUtilityTab].hint}.
+                </p>
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {detectedUtilityFiles.slice(0, 4).map((name, idx) => (
+                    <span
+                      key={`${name}-${idx}`}
+                      className="max-w-[220px] truncate rounded-lg bg-[#0F1219] border border-white/[0.08] px-2 py-1 text-[11px] text-[#CBD5E1]"
+                    >
+                      {name}
+                    </span>
+                  ))}
+                  {detectedUtilityFiles.length > 4 && (
+                    <span className="text-[11px] text-[#94A3B8]">
+                      +{detectedUtilityFiles.length - 4} tệp khác
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setDetectedUtilityFiles([]);
+                setDetectedUtilityTab(null);
+              }}
+              aria-label="Đóng gợi ý Tiện ích & Dữ liệu"
+              className="p-1 rounded-lg text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-white/[0.06] transition-colors shrink-0"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          {onOpenUtilityHub && (
+            <div className="sm:pl-12">
+              <button
+                type="button"
+                onClick={() => onOpenUtilityHub(detectedUtilityTab)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-[#8B5CF6] hover:bg-[#7C3AED] text-white transition-colors"
+              >
+                <Package className="h-3.5 w-3.5" />
+                <span>Mở {UTILITY_TAB_COPY[detectedUtilityTab].button}</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {detectedVideoFiles.length > 0 && (
         <div className="rounded-2xl bg-[#8B5CF6]/[0.08] border border-[#8B5CF6]/30 p-4 flex flex-wrap items-center justify-between gap-3">

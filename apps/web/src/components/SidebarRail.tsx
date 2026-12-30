@@ -12,6 +12,7 @@ import {
   LogIn,
   LogOut,
   MonitorDown,
+  Package,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -26,6 +27,7 @@ export type WorkspaceToolId =
   | 'image-studio'
   | 'audio-studio'
   | 'video-studio'
+  | 'utility-hub'
   | 'document-hub'
   | 'word-png'
   | 'gdocs'
@@ -102,6 +104,7 @@ export function SidebarRail({
       badge: isDesktopApp ? 'LOCAL' : 'NEW',
       badgeTone: 'emerald',
     },
+    { id: 'utility-hub', label: 'Tiện ích & Dữ liệu', icon: Package, badge: 'NEW', badgeTone: 'emerald' },
     { id: 'document-hub', label: 'Tài liệu & Office', icon: FileSpreadsheet, badge: 'NEW', badgeTone: 'emerald' },
     { id: 'word-png', label: 'Word → PNG', icon: FileText },
     { id: 'gdocs', label: 'Google Docs', icon: Globe },

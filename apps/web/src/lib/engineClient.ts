@@ -1916,3 +1916,437 @@ export async function extractSubtitleFile(
   const data = (await res.json()) as Partial<VideoActionResult>;
   return { ...data, success: Boolean(data.success), engine: 'cloud' };
 }
+
+// ============================================================================
+// Utility Hub — Data, Fonts, Archives & E-books (v0.6.0)
+// ============================================================================
+
+export type DataFormatId = 'json' | 'yaml' | 'xml' | 'toml' | 'csv' | 'xlsx';
+
+export interface DataFormatItem {
+  id: string;
+  label: string;
+  ext: string;
+  mime: string;
+}
+
+export interface DataConvertOptions {
+  targetFormat: string;
+  sourceFormat?: string;
+  pretty?: boolean;
+  delimiter?: string;
+  flattenNested?: boolean;
+}
+
+export interface DataConvertResult {
+  success: boolean;
+  batch_id?: string;
+  filename?: string;
+  source_format?: string;
+  target_format?: string;
+  mime_type?: string;
+  output_size?: number;
+  download_url?: string;
+  preview_url?: string | null;
+  preview_text?: string | null;
+  error?: string;
+}
+
+export async function fetchDataFormats(): Promise<DataFormatItem[]> {
+  const res = await apiFetch('/api/data/formats');
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Không thể tải danh sách định dạng dữ liệu.'));
+  }
+  const data = (await res.json()) as {
+    success?: boolean;
+    formats?: DataFormatItem[];
+    error?: string;
+  };
+  if (!data.success || !Array.isArray(data.formats)) {
+    throw new Error(data.error || 'Không thể tải danh sách định dạng dữ liệu.');
+  }
+  return data.formats;
+}
+
+function appendDataConvertOptions(
+  form: FormData,
+  opts: Pick<DataConvertOptions, 'pretty' | 'delimiter' | 'flattenNested'>,
+): void {
+  form.append('pretty', String(opts.pretty ?? true));
+  form.append('delimiter', opts.delimiter ?? ',');
+  form.append('flatten_nested', String(opts.flattenNested ?? true));
+}
+
+export async function convertDataFile(
+  file: File,
+  opts: DataConvertOptions,
+): Promise<DataConvertResult> {
+  const form = new FormData();
+  form.append('file', file);
+  if (opts.sourceFormat) form.append('source_format', opts.sourceFormat);
+  form.append('target_format', opts.targetFormat);
+  appendDataConvertOptions(form, opts);
+
+  const res = await apiFetch('/api/data/convert', {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Chuyển đổi dữ liệu thất bại.'));
+  }
+  const data = (await res.json()) as DataConvertResult;
+  if (!data.success) {
+    throw new Error(data.error || 'Chuyển đổi dữ liệu thất bại.');
+  }
+  return data;
+}
+
+export async function convertDataText(
+  textContent: string,
+  sourceFormat: string,
+  targetFormat: string,
+  opts?: Pick<DataConvertOptions, 'pretty' | 'delimiter' | 'flattenNested'>,
+): Promise<DataConvertResult> {
+  const form = new FormData();
+  form.append('text_content', textContent);
+  form.append('source_format', sourceFormat);
+  form.append('target_format', targetFormat);
+  appendDataConvertOptions(form, opts ?? {});
+
+  const res = await apiFetch('/api/data/convert', {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Chuyển đổi dữ liệu thất bại.'));
+  }
+  const data = (await res.json()) as DataConvertResult;
+  if (!data.success) {
+    throw new Error(data.error || 'Chuyển đổi dữ liệu thất bại.');
+  }
+  return data;
+}
+
+export interface FontFormatItem {
+  id: string;
+  label: string;
+  ext: string;
+  mime: string;
+  css_format?: string;
+}
+
+export interface FontInspectResult {
+  success: boolean;
+  filename?: string;
+  family?: string;
+  subfamily?: string;
+  full_name?: string;
+  version?: string;
+  glyph_count?: number;
+  units_per_em?: number;
+  has_vietnamese?: boolean;
+  error?: string;
+}
+
+export interface FontConvertResult {
+  success: boolean;
+  batch_id?: string;
+  filename?: string;
+  mime_type?: string;
+  download_url?: string;
+  source_format?: string;
+  target_format?: string;
+  output_size?: number;
+  size_bytes?: number;
+  css_snippet?: string;
+  family?: string;
+  subfamily?: string;
+  full_name?: string;
+  version?: string;
+  glyph_count?: number;
+  units_per_em?: number;
+  has_vietnamese?: boolean;
+  error?: string;
+}
+
+export async function fetchFontFormats(): Promise<FontFormatItem[]> {
+  const res = await apiFetch('/api/fonts/formats');
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Không thể tải danh sách định dạng font.'));
+  }
+  const data = (await res.json()) as {
+    success?: boolean;
+    formats?: FontFormatItem[];
+    error?: string;
+  };
+  if (!data.success || !Array.isArray(data.formats)) {
+    throw new Error(data.error || 'Không thể tải danh sách định dạng font.');
+  }
+  return data.formats;
+}
+
+export async function inspectFontFile(file: File): Promise<FontInspectResult> {
+  const form = new FormData();
+  form.append('file', file);
+  const res = await apiFetch('/api/fonts/inspect', {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Không thể đọc thông tin font.'));
+  }
+  const data = (await res.json()) as FontInspectResult;
+  if (!data.success) {
+    throw new Error(data.error || 'Không thể đọc thông tin font.');
+  }
+  return data;
+}
+
+export async function convertFontFile(
+  file: File,
+  targetFormat: string,
+): Promise<FontConvertResult> {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('target_format', targetFormat);
+  const res = await apiFetch('/api/fonts/convert', {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Chuyển đổi font thất bại.'));
+  }
+  const data = (await res.json()) as FontConvertResult;
+  if (!data.success) {
+    throw new Error(data.error || 'Chuyển đổi font thất bại.');
+  }
+  return data;
+}
+
+export interface ArchiveFormatItem {
+  id: string;
+  label: string;
+  ext: string;
+  mime: string;
+  can_create: boolean;
+}
+
+export interface ArchiveEntry {
+  name: string;
+  size: number;
+  is_dir: boolean;
+}
+
+export interface ArchiveInspectResult {
+  success: boolean;
+  filename?: string;
+  format?: string;
+  file_count?: number;
+  total_size?: number;
+  entries?: ArchiveEntry[];
+  error?: string;
+}
+
+export interface ArchiveOutputResult {
+  success: boolean;
+  batch_id?: string;
+  filename?: string;
+  mime_type?: string;
+  download_url?: string;
+  source_format?: string;
+  target_format?: string;
+  file_count?: number;
+  output_size?: number;
+  ext?: string;
+  mime?: string;
+  error?: string;
+}
+
+export async function fetchArchiveFormats(): Promise<ArchiveFormatItem[]> {
+  const res = await apiFetch('/api/archives/formats');
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Không thể tải danh sách định dạng kho lưu trữ.'));
+  }
+  const data = (await res.json()) as {
+    success?: boolean;
+    formats?: ArchiveFormatItem[];
+    error?: string;
+  };
+  if (!data.success || !Array.isArray(data.formats)) {
+    throw new Error(data.error || 'Không thể tải danh sách định dạng kho lưu trữ.');
+  }
+  return data.formats;
+}
+
+export async function inspectArchiveFile(
+  file: File,
+  password?: string,
+): Promise<ArchiveInspectResult> {
+  const form = new FormData();
+  form.append('file', file);
+  if (password) form.append('password', password);
+  const res = await apiFetch('/api/archives/inspect', {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Không thể xem nội dung gói nén.'));
+  }
+  const data = (await res.json()) as ArchiveInspectResult;
+  if (!data.success) {
+    throw new Error(data.error || 'Không thể xem nội dung gói nén.');
+  }
+  return data;
+}
+
+export async function repackArchiveFile(
+  file: File,
+  targetFormat: string,
+  password?: string,
+  outputPassword?: string,
+): Promise<ArchiveOutputResult> {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('target_format', targetFormat);
+  if (password) form.append('password', password);
+  if (outputPassword) form.append('output_password', outputPassword);
+  const res = await apiFetch('/api/archives/repack', {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Đổi định dạng gói nén thất bại.'));
+  }
+  const data = (await res.json()) as ArchiveOutputResult;
+  if (!data.success) {
+    throw new Error(data.error || 'Đổi định dạng gói nén thất bại.');
+  }
+  return data;
+}
+
+export async function createArchiveFiles(
+  files: File[],
+  targetFormat: string,
+  archiveName: string,
+  password?: string,
+): Promise<ArchiveOutputResult> {
+  const form = new FormData();
+  files.forEach((file) => form.append('files', file));
+  form.append('target_format', targetFormat);
+  form.append('archive_name', archiveName);
+  if (password) form.append('password', password);
+  const res = await apiFetch('/api/archives/create', {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Tạo gói nén thất bại.'));
+  }
+  const data = (await res.json()) as ArchiveOutputResult;
+  if (!data.success) {
+    throw new Error(data.error || 'Tạo gói nén thất bại.');
+  }
+  return data;
+}
+
+export interface EbookFormatItem {
+  id: string;
+  label: string;
+  ext: string;
+  mime: string;
+}
+
+export interface EbookFormatsResult {
+  inputFormats: EbookFormatItem[];
+  outputFormats: EbookFormatItem[];
+}
+
+export interface EbookInspectResult {
+  success: boolean;
+  filename?: string;
+  format?: string;
+  title?: string;
+  author?: string;
+  chapter_count?: number;
+  page_count?: number;
+  is_comic?: boolean;
+  error?: string;
+}
+
+export interface EbookConvertResult {
+  success: boolean;
+  batch_id?: string;
+  filename?: string;
+  mime_type?: string;
+  download_url?: string;
+  source_format?: string;
+  target_format?: string;
+  title?: string;
+  author?: string;
+  output_size?: number;
+  ext?: string;
+  mime?: string;
+  error?: string;
+}
+
+export async function fetchEbookFormats(): Promise<EbookFormatsResult> {
+  const res = await apiFetch('/api/ebooks/formats');
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Không thể tải danh sách định dạng e-book.'));
+  }
+  const data = (await res.json()) as {
+    success?: boolean;
+    input_formats?: EbookFormatItem[];
+    output_formats?: EbookFormatItem[];
+    error?: string;
+  };
+  if (!data.success) {
+    throw new Error(data.error || 'Không thể tải danh sách định dạng e-book.');
+  }
+  return {
+    inputFormats: data.input_formats ?? [],
+    outputFormats: data.output_formats ?? [],
+  };
+}
+
+export async function inspectEbookFile(file: File): Promise<EbookInspectResult> {
+  const form = new FormData();
+  form.append('file', file);
+  const res = await apiFetch('/api/ebooks/inspect', {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Không thể đọc thông tin e-book.'));
+  }
+  const data = (await res.json()) as EbookInspectResult;
+  if (!data.success) {
+    throw new Error(data.error || 'Không thể đọc thông tin e-book.');
+  }
+  return data;
+}
+
+export async function convertEbookFile(
+  file: File,
+  targetFormat: string,
+  title?: string,
+  author?: string,
+): Promise<EbookConvertResult> {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('target_format', targetFormat);
+  if (title && title.trim()) form.append('title', title.trim());
+  if (author !== undefined) form.append('author', author.trim());
+  const res = await apiFetch('/api/ebooks/convert', {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Chuyển đổi e-book thất bại.'));
+  }
+  const data = (await res.json()) as EbookConvertResult;
+  if (!data.success) {
+    throw new Error(data.error || 'Chuyển đổi e-book thất bại.');
+  }
+  return data;
+}
