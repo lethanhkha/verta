@@ -14,12 +14,14 @@ import {
   MonitorDown,
   Package,
   RefreshCw,
+  Shield,
   ShieldCheck,
   Sparkles,
+  Workflow,
   X,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import type { UsageInfo } from '../lib/engineClient';
+import { detectClientOS, type UsageInfo } from '../lib/engineClient';
 import { VertaLogo } from './VertaLogo';
 
 export type WorkspaceToolId =
@@ -29,6 +31,8 @@ export type WorkspaceToolId =
   | 'video-studio'
   | 'utility-hub'
   | 'document-hub'
+  | 'automation'
+  | 'admin'
   | 'word-png'
   | 'gdocs'
   | 'pdf-split'
@@ -106,6 +110,7 @@ export function SidebarRail({
     },
     { id: 'utility-hub', label: 'Tiện ích & Dữ liệu', icon: Package, badge: 'NEW', badgeTone: 'emerald' },
     { id: 'document-hub', label: 'Tài liệu & Office', icon: FileSpreadsheet, badge: 'NEW', badgeTone: 'emerald' },
+    { id: 'automation', label: 'Tự động & Lịch sử', icon: Workflow },
     { id: 'word-png', label: 'Word → PNG', icon: FileText },
     { id: 'gdocs', label: 'Google Docs', icon: Globe },
     { id: 'pdf-split', label: 'Tách PDF', icon: Layers, badge: '1GB', badgeTone: 'amber' },
@@ -113,6 +118,20 @@ export function SidebarRail({
     { id: 'pdf-unlock', label: 'Mở khóa PDF', icon: Lock },
     { id: 'txt-word', label: 'TXT → Word', icon: FileType2 },
   ];
+
+  if (isAdmin) {
+    navItems.push({
+      id: 'admin',
+      label: 'Quản trị',
+      icon: Shield,
+      badge: 'ADMIN',
+      badgeTone: 'amber',
+    });
+  }
+
+  const detectedOS = detectClientOS();
+  const desktopOSLabel =
+    detectedOS === 'macos' ? 'macOS' : detectedOS === 'linux' ? 'Linux' : 'Windows';
 
   const content = (
     <div className="flex h-full flex-col justify-between p-4">
@@ -266,7 +285,7 @@ export function SidebarRail({
               className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-[#94A3B8] hover:text-[#F8FAFC] hover:bg-white/[0.05] transition-colors"
             >
               <MonitorDown className="h-3.5 w-3.5 shrink-0" />
-              <span>Tải Verta Desktop (Windows)</span>
+              <span>Tải Verta Desktop ({desktopOSLabel})</span>
             </a>
           )}
 

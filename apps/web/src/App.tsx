@@ -10,7 +10,9 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { AdminDashboardPanel } from './components/AdminDashboardPanel';
 import { AudioStudioPanel } from './components/AudioStudioPanel';
+import { AutomationPanel } from './components/AutomationPanel';
 import { VideoStudioPanel } from './components/VideoStudioPanel';
 import { AuthModal } from './components/AuthModal';
 import { DocumentHubPanel } from './components/DocumentHubPanel';
@@ -78,6 +80,12 @@ export default function App() {
 
   const refreshUsage = useCallback(async () => {
     const info = await fetchUsage();
+    if (info) setUsage(info);
+  }, []);
+
+  const refreshPlans = useCallback(async () => {
+    const [list, info] = await Promise.all([fetchPlans(), fetchUsage()]);
+    setPlans(list);
     if (info) setUsage(info);
   }, []);
 
@@ -421,6 +429,23 @@ export default function App() {
               maxFileMb={usage?.max_file_mb ?? 50}
               onCloudCompleted={() => void refreshUsage()}
               onNotify={showToast}
+            />
+          )}
+
+          {activeTool === 'automation' && (
+            <AutomationPanel
+              isDesktopApp={isDesktopApp}
+              usage={usage}
+              onOpenAuth={() => setAuthOpen(true)}
+              onToast={showToast}
+            />
+          )}
+
+          {activeTool === 'admin' && usage?.plan_tier === 'admin' && (
+            <AdminDashboardPanel
+              plans={plans}
+              onPlansChanged={() => void refreshPlans()}
+              onToast={showToast}
             />
           )}
 
