@@ -459,6 +459,14 @@ declare global {
     __TAURI_INTERNALS__?: {
       invoke?: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
     };
+    __TAURI__?: {
+      event?: {
+        listen?: <T>(
+          event: string,
+          handler: (event: { payload: T }) => void,
+        ) => Promise<() => void>;
+      };
+    };
   }
 }
 
@@ -2349,4 +2357,340 @@ export async function convertEbookFile(
     throw new Error(data.error || 'Chuyển đổi e-book thất bại.');
   }
   return data;
+}
+
+// ============================================================================
+// Client OS Detection (v1.0.0)
+// ============================================================================
+
+export type ClientOS = 'windows' | 'macos' | 'linux';
+
+export function detectClientOS(): ClientOS {
+  if (typeof navigator === 'undefined') return 'windows';
+  const uaData = (navigator as Navigator & { userAgentData?: { platform?: string } })
+    .userAgentData;
+  const raw = `${uaData?.platform ?? ''} ${navigator.platform ?? ''} ${navigator.userAgent ?? ''}`.toLowerCase();
+  if (raw.includes('mac') || raw.includes('darwin') || raw.includes('iphone') || raw.includes('ipad')) {
+    return 'macos';
+  }
+  if (raw.includes('linux') || raw.includes('x11') || raw.includes('android')) {
+    return 'linux';
+  }
+  return 'windows';
+}
+
+// ============================================================================
+// Batch Presets (Cloud API + Local guest fallback)
+// ============================================================================
+
+export interface PresetItem {
+  id: string;
+  name: string;
+  tool_id: string;
+  config: Record<string, unknown>;
+  is_pinned: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PresetCreateInput {
+  name: string;
+  tool_id: string;
+  config: Record<string, unknown>;
+  is_pinned?: boolean;
+}
+
+export interface PresetUpdateInput {
+  name?: string;
+  tool_id?: string;
+  config?: Record<string, unknown>;
+  is_pinned?: boolean;
+}
+
+export const LOCAL_PRESETS_KEY = 'verta_local_presets_v1';
+
+export function loadLocalPresets(): PresetItem[] {
+  try {
+    const raw = window.localStorage.getItem(LOCAL_PRESETS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is PresetItem =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as PresetItem).id === 'string' &&
+        typeof (item as PresetItem).name === 'string' &&
+        typeof (item as PresetItem).tool_id === 'string',
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalPresets(presets: PresetItem[]): void {
+  try {
+    window.localStorage.setItem(LOCAL_PRESETS_KEY, JSON.stringify(presets));
+  } catch {
+    // Ignore storage quota / access error
+  }
+}
+
+export function createLocalPreset(input: PresetCreateInput): PresetItem {
+  const now = new Date().toISOString();
+  return {
+    id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    name: input.name,
+    tool_id: input.tool_id,
+    config: input.config ?? {},
+    is_pinned: Boolean(input.is_pinned),
+    created_at: now,
+    updated_at: now,
+  };
+}
+
+export async function fetchPresets(toolId?: string): Promise<PresetItem[]> {
+  const params = new URLSearchParams();
+  if (toolId) params.set('tool_id', toolId);
+  const query = params.toString();
+  const res = await apiFetch(`/api/presets${query ? `?${query}` : ''}`);
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Không thể tải danh sách preset.'));
+  }
+  return (await res.json()) as PresetItem[];
+}
+
+export async function createPreset(input: PresetCreateInput): Promise<PresetItem> {
+  const res = await apiFetch('/api/presets', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Không thể tạo preset.'));
+  }
+  return (await res.json()) as PresetItem;
+}
+
+export async function updatePreset(id: string, input: PresetUpdateInput): Promise<PresetItem> {
+  const res = await apiFetch(`/api/presets/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Không thể cập nhật preset.'));
+  }
+  return (await res.json()) as PresetItem;
+}
+
+export async function deletePreset(id: string): Promise<void> {
+  const res = await apiFetch(`/api/presets/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Không thể xóa preset.'));
+  }
+}
+
+// ============================================================================
+// Conversion History (v1.0.0)
+// ============================================================================
+
+export interface HistoryItem {
+  id: string;
+  tool_id: string;
+  engine: string;
+  file_count: number;
+  total_bytes: number;
+  status: string;
+  input_filename?: string | null;
+  output_format?: string | null;
+  duration_ms?: number | null;
+  error_message?: string | null;
+  created_at: string;
+}
+
+export interface HistoryListResponse {
+  items: HistoryItem[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export async function fetchHistory(
+  toolId?: string,
+  limit = 50,
+  offset = 0,
+): Promise<HistoryListResponse> {
+  const params = new URLSearchParams();
+  if (toolId) params.set('tool_id', toolId);
+  params.set('limit', String(limit));
+  params.set('offset', String(offset));
+  const res = await apiFetch(`/api/history?${params.toString()}`);
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Không thể tải lịch sử chuyển đổi.'));
+  }
+  return (await res.json()) as HistoryListResponse;
+}
+
+export async function clearHistory(): Promise<{ success: boolean; deleted: number }> {
+  const res = await apiFetch('/api/history', { method: 'DELETE' });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Không thể xóa lịch sử chuyển đổi.'));
+  }
+  return (await res.json()) as { success: boolean; deleted: number };
+}
+
+// ============================================================================
+// Admin Dashboard (v1.0.0)
+// ============================================================================
+
+export interface AdminTopTool {
+  tool_id: string;
+  count: number;
+}
+
+export interface AdminOverview {
+  total_users: number;
+  new_users_7d: number;
+  jobs_today: number;
+  jobs_7d: number;
+  total_bytes: number;
+  plans_breakdown: Record<string, number>;
+  top_tools: AdminTopTool[];
+  pro_available: boolean;
+}
+
+export interface AdminUserItem {
+  id: string;
+  email: string;
+  display_name: string;
+  plan_tier: string;
+  plan_expires_at?: string | null;
+  is_superuser: boolean;
+  total_jobs: number;
+  today_jobs: number;
+  created_at?: string | null;
+}
+
+export interface AdminUserListResponse {
+  items: AdminUserItem[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface AdminUserPlanUpdateInput {
+  plan_tier: 'free' | 'pro' | 'admin' | string;
+  expires_days?: number | null;
+}
+
+export interface AdminPlanConfigUpdateInput {
+  price_vnd?: number;
+  max_cloud_file_mb?: number;
+  daily_cloud_jobs?: number;
+  is_available?: boolean;
+}
+
+export async function fetchAdminOverview(): Promise<AdminOverview> {
+  const res = await apiFetch('/api/admin/overview');
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Không thể tải tổng quan hệ thống.'));
+  }
+  return (await res.json()) as AdminOverview;
+}
+
+export async function fetchAdminUsers(params?: {
+  q?: string;
+  plan_tier?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<AdminUserListResponse> {
+  const query = new URLSearchParams();
+  if (params?.q?.trim()) query.set('q', params.q.trim());
+  if (params?.plan_tier) query.set('plan_tier', params.plan_tier);
+  if (params?.limit !== undefined) query.set('limit', String(params.limit));
+  if (params?.offset !== undefined) query.set('offset', String(params.offset));
+  const qs = query.toString();
+  const res = await apiFetch(`/api/admin/users${qs ? `?${qs}` : ''}`);
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Không thể tải danh sách người dùng.'));
+  }
+  return (await res.json()) as AdminUserListResponse;
+}
+
+export async function adminUpdateUserPlan(
+  userId: string,
+  input: AdminUserPlanUpdateInput,
+): Promise<AdminUserItem> {
+  const res = await apiFetch(`/api/admin/users/${encodeURIComponent(userId)}/plan`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Không thể cập nhật gói người dùng.'));
+  }
+  return (await res.json()) as AdminUserItem;
+}
+
+export async function adminUpdatePlanConfig(
+  planCode: string,
+  input: AdminPlanConfigUpdateInput,
+): Promise<PlanInfo> {
+  const res = await apiFetch(`/api/admin/plans/${encodeURIComponent(planCode)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, 'Không thể cập nhật cấu hình gói.'));
+  }
+  return (await res.json()) as PlanInfo;
+}
+
+// ============================================================================
+// Desktop Watch Folder (Tauri native)
+// ============================================================================
+
+export interface WatchRule {
+  id: string;
+  name: string;
+  input_dir: string;
+  output_dir: string;
+  category: string;
+  target_format: string;
+  options_json: Record<string, unknown>;
+  enabled: boolean;
+}
+
+export interface WatchJobEvent {
+  rule_id: string;
+  rule_name: string;
+  filename: string;
+  status: string;
+  output_path?: string | null;
+  error?: string | null;
+  timestamp: number;
+}
+
+export async function listWatchRules(): Promise<WatchRule[]> {
+  return invokeTauri<WatchRule[]>('list_watch_rules');
+}
+
+export async function saveWatchRule(rule: WatchRule): Promise<WatchRule[]> {
+  return invokeTauri<WatchRule[]>('save_watch_rule', { rule });
+}
+
+export async function deleteWatchRule(id: string): Promise<WatchRule[]> {
+  return invokeTauri<WatchRule[]>('delete_watch_rule', { id });
+}
+
+export async function toggleWatchRule(id: string, enabled: boolean): Promise<WatchRule[]> {
+  return invokeTauri<WatchRule[]>('toggle_watch_rule', { id, enabled });
+}
+
+export async function pickFolderNative(title?: string): Promise<string | null> {
+  return invokeTauri<string | null>('pick_folder_native', { title: title ?? null });
 }
