@@ -162,7 +162,7 @@ jobs:
 
   build-macos:
     name: Build macOS (Apple Silicon DMG + App)
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -318,14 +318,17 @@ jobs:
           bundle_dir="apps/desktop/src-tauri/target/release/bundle"
 
           find "$bundle_dir/deb" -maxdepth 1 -type f -name '*.deb' -exec cp {} "$out/" \;
-          find "$bundle_dir/appimage" -maxdepth 1 -type f \( -name '*.AppImage' -o -name '*.AppImage.tar.gz' -o -name '*.AppImage.tar.gz.sig' \) -exec cp {} "$out/" \;
-          tarball="$(find "$bundle_dir/appimage" -maxdepth 1 -type f -name '*.AppImage.tar.gz' | head -n 1 || true)"
-          if [ -z "$tarball" ] || [ ! -f "${tarball}.sig" ]; then
+          find "$bundle_dir/appimage" -maxdepth 1 -type f \( -name '*.AppImage' -o -name '*.AppImage.sig' -o -name '*.AppImage.tar.gz' -o -name '*.AppImage.tar.gz.sig' \) -exec cp {} "$out/" \;
+          updater_asset="$(find "$bundle_dir/appimage" -maxdepth 1 -type f -name '*.AppImage.tar.gz' | head -n 1 || true)"
+          if [ -z "$updater_asset" ] || [ ! -f "${updater_asset}.sig" ]; then
+            updater_asset="$(find "$bundle_dir/appimage" -maxdepth 1 -type f -name '*.AppImage' | head -n 1 || true)"
+          fi
+          if [ -z "$updater_asset" ] || [ ! -f "${updater_asset}.sig" ]; then
             echo "Missing Linux updater archive or signature in $bundle_dir/appimage" >&2
             ls -la "$bundle_dir/appimage" || true
             exit 1
           fi
-          TARBALL_NAME="$(basename "$tarball")" SIG_CONTENT="$(cat "${tarball}.sig")" node - <<'NODE'
+          TARBALL_NAME="$(basename "$updater_asset")" SIG_CONTENT="$(cat "${updater_asset}.sig")" node - <<'NODE'
           const fs = require('fs');
           const tag = (process.env.TAG || '').trim();
           const ver = tag.replace(/^v/, '');
