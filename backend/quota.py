@@ -211,6 +211,10 @@ async def check_and_log_cloud_quota(
     tool_id: str,
     file_count: int = 1,
     total_bytes: int = 0,
+    input_filename: Optional[str] = None,
+    output_format: Optional[str] = None,
+    duration_ms: Optional[int] = None,
+    error_message: Optional[str] = None,
 ) -> None:
     """Enforce Free/Guest Cloud limits on cloud deployments and record usage."""
     client_key = hash_client_ip(request)
@@ -249,6 +253,10 @@ async def check_and_log_cloud_quota(
             file_count=file_count,
             total_bytes=total_bytes,
             status="ok",
+            input_filename=input_filename,
+            output_format=output_format,
+            duration_ms=duration_ms,
+            error_message=error_message,
         )
     )
     await session.commit()

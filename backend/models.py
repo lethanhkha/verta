@@ -67,4 +67,25 @@ class ConversionLog(Base):
     file_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     total_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="ok")
+    input_filename: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    output_format: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    duration_ms: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, index=True)
+
+
+class UserPreset(Base):
+    __tablename__ = "user_presets"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    tool_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    config_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    is_pinned: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
