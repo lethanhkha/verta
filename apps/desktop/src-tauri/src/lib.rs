@@ -6,6 +6,7 @@ use verta_image_core::{convert_image, ConvertOptions, ImageFormatTarget};
 mod audio;
 mod updater;
 mod video;
+mod watcher;
 
 #[tauri::command]
 fn ping_local_engine() -> serde_json::Value {
@@ -112,6 +113,11 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updater::UpdateState::default())
+        .manage(watcher::WatchManager::default())
+        .setup(|app| {
+            watcher::init_watcher_manager(app.handle());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             ping_local_engine,
             convert_image_native,
@@ -136,7 +142,12 @@ pub fn run() {
             updater::get_desktop_meta,
             updater::check_app_update,
             updater::install_app_update,
-            updater::get_update_progress
+            updater::get_update_progress,
+            watcher::list_watch_rules,
+            watcher::save_watch_rule,
+            watcher::delete_watch_rule,
+            watcher::toggle_watch_rule,
+            watcher::pick_folder_native
         ])
         .run(tauri::generate_context!())
         .expect("error while running Verta Desktop");
