@@ -34,6 +34,11 @@ from backend.quota import (
     sync_admin_users,
 )
 from backend.schemas import (
+    AdminOverviewOut,
+    AdminPlanConfigUpdate,
+    AdminUserItemOut,
+    AdminUserListOut,
+    AdminUserPlanUpdate,
     HistoryListOut,
     PlanOut,
     PresetCreate,
@@ -44,6 +49,7 @@ from backend.schemas import (
     UserRead,
     UserUpdate,
 )
+from backend import admin as admin_service
 from backend import presets_history
 from converters import registry, ConversionResult
 from converters import audio_engine
@@ -2560,6 +2566,56 @@ async def clear_history_endpoint(
     auth_user = _require_authenticated_user(user)
     deleted = await presets_history.clear_user_history(session, auth_user)
     return {"success": True, "deleted": deleted}
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Admin Dashboard API (v1.0.0)
+# ═══════════════════════════════════════════════════════════════════════════
+
+@app.get("/api/admin/overview", response_model=AdminOverviewOut)
+async def admin_overview_endpoint(
+    _admin: User = Depends(admin_service.require_admin_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Tổng quan hệ thống dành riêng cho quản trị viên."""
+    return await admin_service.get_admin_overview(session)
+
+
+@app.get("/api/admin/users", response_model=AdminUserListOut)
+async def admin_list_users_endpoint(
+    q: Optional[str] = None,
+    plan_tier: Optional[str] = None,
+    limit: int = 50,
+    offset: int = 0,
+    _admin: User = Depends(admin_service.require_admin_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Danh sách người dùng kèm số lượt chuyển đổi và lọc theo gói."""
+    return await admin_service.list_admin_users(
+        session, q=q, plan_tier=plan_tier, limit=limit, offset=offset
+    )
+
+
+@app.patch("/api/admin/users/{user_id}/plan", response_model=AdminUserItemOut)
+async def admin_update_user_plan_endpoint(
+    user_id: uuid.UUID,
+    payload: AdminUserPlanUpdate,
+    _admin: User = Depends(admin_service.require_admin_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Cấp/hạ gói Free, Pro (kèm số ngày hết hạn) hoặc Admin cho người dùng."""
+    return await admin_service.update_user_plan(session, user_id, payload)
+
+
+@app.patch("/api/admin/plans/{plan_code}", response_model=PlanOut)
+async def admin_update_plan_config_endpoint(
+    plan_code: str,
+    payload: AdminPlanConfigUpdate,
+    _admin: User = Depends(admin_service.require_admin_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Cập nhật giá và hạn mức gói (hoặc bật/tắt trạng thái mở bán gói Pro)."""
+    return await admin_service.update_plan_config(session, plan_code, payload)
 
 
 @app.get("/api/download-batch-zip/{batch_id}")

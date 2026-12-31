@@ -86,3 +86,50 @@ class HistoryListOut(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class AdminTopToolOut(BaseModel):
+    tool_id: str
+    count: int
+
+
+class AdminOverviewOut(BaseModel):
+    total_users: int
+    new_users_7d: int
+    jobs_today: int
+    jobs_7d: int
+    total_bytes: int
+    plans_breakdown: dict[str, int]
+    top_tools: List[AdminTopToolOut]
+    pro_available: bool
+
+
+class AdminUserItemOut(BaseModel):
+    id: uuid.UUID
+    email: str
+    display_name: str
+    plan_tier: str
+    plan_expires_at: Optional[datetime] = None
+    is_superuser: bool
+    total_jobs: int
+    today_jobs: int
+    created_at: Optional[datetime] = None
+
+
+class AdminUserListOut(BaseModel):
+    items: List[AdminUserItemOut]
+    total: int
+    limit: int
+    offset: int
+
+
+class AdminUserPlanUpdate(BaseModel):
+    plan_tier: str
+    expires_days: Optional[int] = Field(default=None, ge=1, le=3650)
+
+
+class AdminPlanConfigUpdate(BaseModel):
+    price_vnd: Optional[int] = Field(default=None, ge=0)
+    max_cloud_file_mb: Optional[int] = Field(default=None, ge=0)
+    daily_cloud_jobs: Optional[int] = Field(default=None, ge=0)
+    is_available: Optional[bool] = None
