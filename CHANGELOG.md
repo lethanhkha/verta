@@ -2,6 +2,22 @@
 
 Tất cả các thay đổi đáng chú ý của dự án **Verta** được ghi nhận theo chuẩn [Semantic Versioning](https://semver.org/).
 
+## [1.0.0] - 2026-12-31 — Production GA (Multi-Platform, Watch Folder, Presets & History, Admin Dashboard)
+
+### Tính năng mới
+- **Batch Presets & Đồng bộ Lịch sử (Web ↔ Desktop):**
+  - Thêm Alembic migration `0002_presets_and_history_meta` tạo bảng `user_presets` và mở rộng metadata cho `conversion_logs` (`input_filename`, `output_format`, `duration_ms`, `error_message`).
+  - Khách (Guest Mode) lưu preset cục bộ qua `localStorage`; tài khoản đã đăng nhập tự đồng bộ Cloud qua `/api/presets` và xem/lọc/xóa lịch sử qua `/api/history`.
+- **Desktop Watch Folder (Tauri v2 + Rust `notify`):**
+  - Theo dõi thư mục tự động trên máy (Direct Disk, không tốn RAM IPC) cho Ảnh, Audio và Video với debounce ổn định kích thước file, chống vòng lặp đệ quy, và luồng sự kiện real-time `watch-job-event` lên giao diện.
+- **Admin Dashboard (chỉ hiển thị với tài khoản `admin`):**
+  - Tổng quan KPI thực tế từ database, biểu đồ ngang Top công cụ, tìm kiếm & lọc người dùng, cấp/hạ gói `Free` / `Pro` / `Admin` kèm số ngày hết hạn (tự ghi bảng `subscriptions`).
+  - Tự động hạ gói `Pro` quá hạn về `Free` khi kiểm tra quota.
+  - Cấu hình hạn mức & trạng thái mở bán gói Pro (mặc định vẫn giữ **"Sắp ra mắt"** cho người dùng thường).
+- **Multi-Platform Desktop Release & Auto-Update:**
+  - Nâng cấp GitHub Actions phát hành song song cho **Windows x64** (`.zip`/`.exe`/`.msi`), **macOS Apple Silicon** (`.dmg`/`.app.tar.gz`), và **Linux x86_64** (`.AppImage`/`.deb`) kèm tệp `latest.json` hợp nhất đa nền tảng ký số Ed25519.
+  - Tự nhận diện hệ điều hành cho nút tải Verta Desktop trên Web.
+
 ## [0.6.0] - 2026-12-30 — E-book, Archives, Data & Fonts Studio
 
 ### Tính năng mới
