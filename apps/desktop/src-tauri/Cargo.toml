@@ -2,7 +2,7 @@
 
 [package]
 name = "verta-desktop"
-version = "0.6.0"
+version = "1.0.0"
 edition = "2021"
 description = "Verta Desktop Shell (Tauri v2)"
 
