@@ -84,6 +84,24 @@ def is_admin_user(user: Optional[User]) -> bool:
     )
 
 
+async def ensure_active_plan(session: AsyncSession, user: Optional[User]) -> str:
+    """Return effective plan tier, auto-downgrading expired Pro users to Free."""
+    if is_admin_user(user):
+        return "admin"
+    if user is None:
+        return "free"
+    if user.plan_tier == "pro" and user.plan_expires_at is not None:
+        expires_at = user.plan_expires_at
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        if expires_at < datetime.now(timezone.utc):
+            user.plan_tier = "free"
+            user.plan_expires_at = None
+            await session.commit()
+            return user.plan_tier
+    return user.plan_tier
+
+
 async def sync_admin_users(session: AsyncSession) -> None:
     """Ensure configured ADMIN_EMAILS accounts always carry admin plan and superuser flag."""
     if not ADMIN_EMAILS:
@@ -177,12 +195,11 @@ async def get_usage_summary(
     user: Optional[User],
     request: Optional[Request],
 ) -> UsageOut:
-    if is_admin_user(user):
-        plan_tier = "admin"
+    plan_tier = await ensure_active_plan(session, user)
+    if plan_tier == "admin":
         daily_limit = 0
         max_file_mb = 0
     else:
-        plan_tier = user.plan_tier if user is not None else "free"
         plan = await session.get(Plan, plan_tier)
         daily_limit = plan.daily_cloud_jobs if plan is not None else FREE_DAILY_CLOUD_JOBS
         max_file_mb = plan.max_cloud_file_mb if plan is not None else FREE_MAX_CLOUD_FILE_MB
@@ -218,12 +235,11 @@ async def check_and_log_cloud_quota(
 ) -> None:
     """Enforce Free/Guest Cloud limits on cloud deployments and record usage."""
     client_key = hash_client_ip(request)
-    if is_admin_user(user):
-        plan_tier = "admin"
+    plan_tier = await ensure_active_plan(session, user)
+    if plan_tier == "admin":
         daily_limit = 0
         max_file_mb = 0
     else:
-        plan_tier = user.plan_tier if user is not None else "free"
         plan = await session.get(Plan, plan_tier)
         daily_limit = plan.daily_cloud_jobs if plan is not None else FREE_DAILY_CLOUD_JOBS
         max_file_mb = plan.max_cloud_file_mb if plan is not None else FREE_MAX_CLOUD_FILE_MB
