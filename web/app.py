@@ -33,7 +33,18 @@ from backend.quota import (
     seed_default_plans,
     sync_admin_users,
 )
-from backend.schemas import PlanOut, UsageOut, UserCreate, UserRead, UserUpdate
+from backend.schemas import (
+    HistoryListOut,
+    PlanOut,
+    PresetCreate,
+    PresetOut,
+    PresetUpdate,
+    UsageOut,
+    UserCreate,
+    UserRead,
+    UserUpdate,
+)
+from backend import presets_history
 from converters import registry, ConversionResult
 from converters import audio_engine
 from converters import audio_converters
@@ -2467,6 +2478,88 @@ async def ebook_convert_endpoint(
                 temp_in.unlink()
             except Exception:
                 pass
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# User Presets & Conversion History API (v1.0.0)
+# ═══════════════════════════════════════════════════════════════════════════
+
+def _require_authenticated_user(user: Optional[User]) -> User:
+    if user is None:
+        raise HTTPException(status_code=401, detail="Vui lòng đăng nhập để sử dụng tính năng này.")
+    return user
+
+
+@app.get("/api/presets", response_model=List[PresetOut])
+async def list_presets_endpoint(
+    tool_id: Optional[str] = None,
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Danh sách preset đã lưu của người dùng hiện tại."""
+    auth_user = _require_authenticated_user(user)
+    return await presets_history.list_presets(session, auth_user, tool_id=tool_id)
+
+
+@app.post("/api/presets", response_model=PresetOut, status_code=201)
+async def create_preset_endpoint(
+    payload: PresetCreate,
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Tạo preset chuyển đổi mới và đồng bộ Cloud."""
+    auth_user = _require_authenticated_user(user)
+    return await presets_history.create_preset(session, auth_user, payload)
+
+
+@app.patch("/api/presets/{preset_id}", response_model=PresetOut)
+async def update_preset_endpoint(
+    preset_id: uuid.UUID,
+    payload: PresetUpdate,
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Cập nhật tên, cấu hình hoặc trạng thái ghim của preset."""
+    auth_user = _require_authenticated_user(user)
+    return await presets_history.update_preset(session, auth_user, preset_id, payload)
+
+
+@app.delete("/api/presets/{preset_id}")
+async def delete_preset_endpoint(
+    preset_id: uuid.UUID,
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Xóa preset của người dùng hiện tại."""
+    auth_user = _require_authenticated_user(user)
+    await presets_history.delete_preset(session, auth_user, preset_id)
+    return {"success": True}
+
+
+@app.get("/api/history", response_model=HistoryListOut)
+async def list_history_endpoint(
+    tool_id: Optional[str] = None,
+    limit: int = 50,
+    offset: int = 0,
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Xem lịch sử chuyển đổi của người dùng hiện tại."""
+    auth_user = _require_authenticated_user(user)
+    return await presets_history.list_user_history(
+        session, auth_user, tool_id=tool_id, limit=limit, offset=offset
+    )
+
+
+@app.delete("/api/history")
+async def clear_history_endpoint(
+    user: Optional[User] = Depends(current_optional_user),
+    session: AsyncSession = Depends(get_async_session),
+):
+    """Xóa toàn bộ lịch sử chuyển đổi của người dùng hiện tại."""
+    auth_user = _require_authenticated_user(user)
+    deleted = await presets_history.clear_user_history(session, auth_user)
+    return {"success": True, "deleted": deleted}
 
 
 @app.get("/api/download-batch-zip/{batch_id}")

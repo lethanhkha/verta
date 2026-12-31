@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from typing import List, Optional
+from typing import Any, List, Optional
 
 from fastapi_users import schemas
 from pydantic import BaseModel, Field
@@ -41,3 +41,48 @@ class UsageOut(BaseModel):
     max_file_mb: int = 50
     cloud_enforced: bool = False
     pro_available: bool = False
+
+
+class PresetCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    tool_id: str = Field(min_length=1, max_length=64)
+    config: dict[str, Any] = Field(default_factory=dict)
+    is_pinned: bool = False
+
+
+class PresetUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=80)
+    tool_id: Optional[str] = Field(default=None, min_length=1, max_length=64)
+    config: Optional[dict[str, Any]] = None
+    is_pinned: Optional[bool] = None
+
+
+class PresetOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    tool_id: str
+    config: dict[str, Any]
+    is_pinned: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class HistoryItemOut(BaseModel):
+    id: uuid.UUID
+    tool_id: str
+    engine: str
+    file_count: int
+    total_bytes: int
+    status: str
+    input_filename: Optional[str] = None
+    output_format: Optional[str] = None
+    duration_ms: Optional[int] = None
+    error_message: Optional[str] = None
+    created_at: datetime
+
+
+class HistoryListOut(BaseModel):
+    items: List[HistoryItemOut]
+    total: int
+    limit: int
+    offset: int
