@@ -1,4 +1,4 @@
-name: Release Desktop (Windows)
+name: Release Desktop (Multi-Platform)
 
 on:
   push:
@@ -92,7 +92,7 @@ jobs:
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           Write-Host "Resolved release tag: $tag"
 
-      - name: Stage release assets (Portable ZIP + Installers + latest.json)
+      - name: Stage release assets (Portable ZIP + Installers + platform manifest)
         shell: pwsh
         run: |
           $out = "release-assets"
@@ -142,14 +142,14 @@ jobs:
                 }
               }
               $json = $manifest | ConvertTo-Json -Depth 5
-              [System.IO.File]::WriteAllText((Join-Path (Resolve-Path $out) "latest.json"), $json, [System.Text.UTF8Encoding]::new($false))
-              Write-Host "Generated latest.json:"
+              [System.IO.File]::WriteAllText((Join-Path (Resolve-Path $out) "platform-windows-x86_64.json"), $json, [System.Text.UTF8Encoding]::new($false))
+              Write-Host "Generated platform-windows-x86_64.json:"
               Write-Host $json
             } else {
-              Write-Warning "No .sig file found for $($nsisExe.Name); skipping latest.json generation."
+              Write-Warning "No .sig file found for $($nsisExe.Name); skipping platform manifest generation."
             }
           } else {
-            Write-Warning "No NSIS setup executable found in $out; skipping latest.json generation."
+            Write-Warning "No NSIS setup executable found in $out; skipping platform manifest generation."
           }
 
           Get-ChildItem $out | Format-Table Name, Length
@@ -160,6 +160,255 @@ jobs:
           name: verta-windows-release
           path: release-assets/*
 
+  build-macos:
+    name: Build macOS (Apple Silicon DMG + App)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Install web dependencies
+        run: npm --prefix apps/web ci
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Download static FFmpeg + FFprobe (macOS arm64)
+        run: |
+          mkdir -p apps/desktop/src-tauri/bin
+          base="https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1"
+          curl -fL --retry 3 -o apps/desktop/src-tauri/bin/ffmpeg "$base/ffmpeg-darwin-arm64"
+          curl -fL --retry 3 -o apps/desktop/src-tauri/bin/ffprobe "$base/ffprobe-darwin-arm64"
+          chmod +x apps/desktop/src-tauri/bin/ffmpeg apps/desktop/src-tauri/bin/ffprobe
+          ls -la apps/desktop/src-tauri/bin
+
+      - name: Resolve release tag
+        id: resolve_tag
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            tag="${GITHUB_REF_NAME}"
+          else
+            tag="${{ inputs.tag_name }}"
+          fi
+          tag="$(echo "$tag" | tr -d '[:space:]')"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release tag: ${tag}"
+
+      - name: Build Tauri Desktop bundles (DMG + APP)
+        working-directory: apps/desktop/src-tauri
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx --yes @tauri-apps/cli@2 build --target aarch64-apple-darwin --bundles dmg,app
+
+      - name: Stage release assets (DMG + updater archive + platform manifest)
+        env:
+          TAG: ${{ steps.resolve_tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          out="release-assets"
+          mkdir -p "$out"
+          bundle_dir="apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle"
+
+          find "$bundle_dir/dmg" -maxdepth 1 -type f -name '*.dmg' -exec cp {} "$out/" \;
+          tarball="$(find "$bundle_dir/macos" -maxdepth 1 -type f -name '*.app.tar.gz' | head -n 1 || true)"
+          if [ -z "$tarball" ] || [ ! -f "${tarball}.sig" ]; then
+            echo "Missing macOS updater archive or signature in $bundle_dir/macos" >&2
+            ls -la "$bundle_dir/macos" || true
+            exit 1
+          fi
+          cp "$tarball" "$out/"
+          cp "${tarball}.sig" "$out/"
+          TARBALL_NAME="$(basename "$tarball")" SIG_CONTENT="$(cat "${tarball}.sig")" node - <<'NODE'
+          const fs = require('fs');
+          const tag = (process.env.TAG || '').trim();
+          const ver = tag.replace(/^v/, '');
+          const manifest = {
+            version: ver,
+            notes: `Verta Desktop v${ver} — macOS Apple Silicon`,
+            pub_date: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+            platforms: {
+              'darwin-aarch64': {
+                signature: (process.env.SIG_CONTENT || '').trim(),
+                url: `https://github.com/lethanhkha/verta/releases/download/${tag}/${process.env.TARBALL_NAME}`,
+              },
+            },
+          };
+          fs.writeFileSync('release-assets/platform-darwin-aarch64.json', JSON.stringify(manifest, null, 2));
+          console.log(JSON.stringify(manifest, null, 2));
+          NODE
+          ls -la "$out"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: verta-macos-release
+          path: release-assets/*
+
+  build-linux:
+    name: Build Linux (AppImage + DEB)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential curl wget file libssl-dev libxdo-dev \
+            libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            librsvg2-dev patchelf libfuse2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Install web dependencies
+        run: npm --prefix apps/web ci
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Download static FFmpeg + FFprobe (Linux x64)
+        run: |
+          mkdir -p apps/desktop/src-tauri/bin
+          base="https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1"
+          curl -fL --retry 3 -o apps/desktop/src-tauri/bin/ffmpeg "$base/ffmpeg-linux-x64"
+          curl -fL --retry 3 -o apps/desktop/src-tauri/bin/ffprobe "$base/ffprobe-linux-x64"
+          chmod +x apps/desktop/src-tauri/bin/ffmpeg apps/desktop/src-tauri/bin/ffprobe
+          ls -la apps/desktop/src-tauri/bin
+
+      - name: Resolve release tag
+        id: resolve_tag
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            tag="${GITHUB_REF_NAME}"
+          else
+            tag="${{ inputs.tag_name }}"
+          fi
+          tag="$(echo "$tag" | tr -d '[:space:]')"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release tag: ${tag}"
+
+      - name: Build Tauri Desktop bundles (AppImage + DEB)
+        working-directory: apps/desktop/src-tauri
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx --yes @tauri-apps/cli@2 build --bundles appimage,deb
+
+      - name: Stage release assets (AppImage + DEB + platform manifest)
+        env:
+          TAG: ${{ steps.resolve_tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          out="release-assets"
+          mkdir -p "$out"
+          bundle_dir="apps/desktop/src-tauri/target/release/bundle"
+
+          find "$bundle_dir/deb" -maxdepth 1 -type f -name '*.deb' -exec cp {} "$out/" \;
+          find "$bundle_dir/appimage" -maxdepth 1 -type f \( -name '*.AppImage' -o -name '*.AppImage.tar.gz' -o -name '*.AppImage.tar.gz.sig' \) -exec cp {} "$out/" \;
+          tarball="$(find "$bundle_dir/appimage" -maxdepth 1 -type f -name '*.AppImage.tar.gz' | head -n 1 || true)"
+          if [ -z "$tarball" ] || [ ! -f "${tarball}.sig" ]; then
+            echo "Missing Linux updater archive or signature in $bundle_dir/appimage" >&2
+            ls -la "$bundle_dir/appimage" || true
+            exit 1
+          fi
+          TARBALL_NAME="$(basename "$tarball")" SIG_CONTENT="$(cat "${tarball}.sig")" node - <<'NODE'
+          const fs = require('fs');
+          const tag = (process.env.TAG || '').trim();
+          const ver = tag.replace(/^v/, '');
+          const manifest = {
+            version: ver,
+            notes: `Verta Desktop v${ver} — Linux x86_64`,
+            pub_date: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+            platforms: {
+              'linux-x86_64': {
+                signature: (process.env.SIG_CONTENT || '').trim(),
+                url: `https://github.com/lethanhkha/verta/releases/download/${tag}/${process.env.TARBALL_NAME}`,
+              },
+            },
+          };
+          fs.writeFileSync('release-assets/platform-linux-x86_64.json', JSON.stringify(manifest, null, 2));
+          console.log(JSON.stringify(manifest, null, 2));
+          NODE
+          ls -la "$out"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: verta-linux-release
+          path: release-assets/*
+
+  publish-release:
+    name: Publish Multi-Platform GitHub Release
+    needs: [build-windows, build-macos, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve release tag
+        id: resolve_tag
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            tag="${GITHUB_REF_NAME}"
+          else
+            tag="${{ inputs.tag_name }}"
+          fi
+          tag="$(echo "$tag" | tr -d '[:space:]')"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release tag: ${tag}"
+
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: verta-*-release
+          path: release-assets
+          merge-multiple: true
+
+      - name: Merge platform manifests into latest.json
+        env:
+          TAG: ${{ steps.resolve_tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          node - <<'NODE'
+          const fs = require('fs');
+          const path = require('path');
+          const dir = 'release-assets';
+          const files = fs.readdirSync(dir).filter((name) => /^platform-.*\.json$/.test(name));
+          if (files.length === 0) {
+            console.error('No platform-*.json manifests found in release-assets');
+            process.exit(1);
+          }
+          const merged = { version: '', notes: '', pub_date: '', platforms: {} };
+          for (const file of files) {
+            const data = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+            if (!merged.version && data.version) merged.version = data.version;
+            if (data.pub_date && (!merged.pub_date || data.pub_date > merged.pub_date)) merged.pub_date = data.pub_date;
+            if (data.platforms && typeof data.platforms === 'object') {
+              Object.assign(merged.platforms, data.platforms);
+            }
+          }
+          const tag = (process.env.TAG || '').trim();
+          const ver = tag.replace(/^v/, '') || merged.version;
+          merged.version = ver;
+          merged.notes = `Verta Desktop v${ver} — Cập nhật tự động qua GitHub Releases.`;
+          if (!merged.pub_date) merged.pub_date = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+          fs.writeFileSync(path.join(dir, 'latest.json'), JSON.stringify(merged, null, 2));
+          console.log(JSON.stringify(merged, null, 2));
+          NODE
+          rm -f release-assets/platform-*.json
+          ls -la release-assets
+
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release
         uses: softprops/action-gh-release@v2
@@ -167,6 +416,6 @@ jobs:
           tag_name: ${{ steps.resolve_tag.outputs.tag }}
           target_commitish: main
           name: Verta Desktop ${{ steps.resolve_tag.outputs.tag }}
-          body: "Bản phát hành Verta Desktop cho Windows (x64): gồm bản Portable giải nén dùng ngay (.zip), bộ cài NSIS (.exe) và bộ cài MSI (.msi). Lưu ý: nếu Windows SmartScreen cảnh báo do chưa ký số (Code Signing), chọn More info → Run anyway."
+          body: "Bản phát hành Verta Desktop đa nền tảng (Windows x64, macOS Apple Silicon, Linux x86_64): gồm bản Portable Windows (.zip), bộ cài NSIS (.exe), MSI (.msi), macOS DMG (.dmg), Linux AppImage (.AppImage) và gói DEB (.deb), kèm manifest cập nhật tự động latest.json."
           files: release-assets/*
           overwrite_files: true

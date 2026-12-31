@@ -89,6 +89,10 @@ pub(crate) fn resolve_binary(name: &str) -> Option<(PathBuf, &'static str)> {
     None
 }
 
+pub(crate) fn resolve_ffmpeg_binary() -> Option<PathBuf> {
+    resolve_binary("ffmpeg").map(|(path, _)| path)
+}
+
 fn normalize_format(fmt: &str) -> Result<String, String> {
     let normalized = fmt.trim().to_ascii_lowercase();
     match normalized.as_str() {
